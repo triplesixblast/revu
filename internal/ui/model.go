@@ -31,6 +31,7 @@ type fileStats struct {
 type Model struct {
 	title      string
 	files      []*diff.File
+	tokens     []fileTokens
 	stats      []fileStats
 	added      int
 	deleted    int
@@ -76,7 +77,7 @@ func New(files []*diff.File, title string) Model {
 }
 
 func (m *Model) render() {
-	r := renderUnified(m.files, m.vp.Width(), newTheme(m.dark))
+	r := renderUnified(m.files, m.tokens, m.vp.Width(), newTheme(m.dark))
 	m.starts, m.hunks = r.files, r.hunks
 	m.vp.SetContentLines(r.lines)
 }
@@ -87,7 +88,7 @@ func Run(files []*diff.File, title string) error {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.RequestBackgroundColor
+	return tea.Batch(tea.RequestBackgroundColor, highlightCmd(m.files))
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -97,6 +98,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
+		m.render()
+		return m, nil
+	case highlightedMsg:
+		m.tokens = msg.tokens
 		m.render()
 		return m, nil
 	case tea.MouseClickMsg:

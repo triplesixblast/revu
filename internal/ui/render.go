@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/triplesixblast/revu/internal/diff"
@@ -31,10 +32,14 @@ type renderer struct {
 	width int
 }
 
-func renderUnified(files []*diff.File, width int, th theme) rendered {
+func renderUnified(files []*diff.File, tokens []fileTokens, width int, th theme) rendered {
 	rr := renderer{th: th, width: width}
 	r := rendered{files: make([]int, len(files))}
 	for i, f := range files {
+		var ft fileTokens
+		if tokens != nil {
+			ft = tokens[i]
+		}
 		if i > 0 {
 			r.lines = append(r.lines, "")
 		}
@@ -53,8 +58,12 @@ func renderUnified(files []*diff.File, width int, th theme) rendered {
 				r.hunks = append(r.hunks, len(r.lines))
 			}
 			r.lines = append(r.lines, th.hunk.Render(pad(hunkHeader(h), width)))
-			for _, l := range h.Lines {
-				r.lines = append(r.lines, rr.line(l, w))
+			for k, l := range h.Lines {
+				var toks []chroma.Token
+				if ft != nil {
+					toks = ft[j][k]
+				}
+				r.lines = append(r.lines, rr.line(l, w, toks))
 			}
 		}
 	}
@@ -115,18 +124,40 @@ func numWidth(f *diff.File) int {
 	return len(strconv.Itoa(maxNum))
 }
 
-func (r renderer) line(l diff.Line, w int) string {
+var signs = [3]string{diff.Context: "  ", diff.Addition: "+ ", diff.Deletion: "- "}
+
+func (r renderer) line(l diff.Line, w int, toks []chroma.Token) string {
+	var b strings.Builder
+	k := l.Kind
 	nums := fmt.Sprintf("%*s %*s ", w, lineNum(l.OldNum), w, lineNum(l.NewNum))
-	text := sanitize(strings.TrimSuffix(l.Content, "\r"))
-	bodyWidth := r.width - ansi.StringWidth(nums) - 2
-	switch l.Kind {
-	case diff.Addition:
-		return r.th.addNum.Render(nums) + r.th.addSign.Render("+ ") + r.th.addLine.Render(pad(text, bodyWidth))
-	case diff.Deletion:
-		return r.th.delNum.Render(nums) + r.th.delSign.Render("- ") + r.th.delLine.Render(pad(text, bodyWidth))
-	default:
-		return gutterStyle.Render(nums) + "  " + text
+	paint(&b, r.th.num[k], nums)
+	paint(&b, r.th.sign[k], signs[k])
+
+	text := lineText(l)
+	if toks == nil {
+		paint(&b, r.th.line[k], text)
 	}
+	for _, t := range toks {
+		paint(&b, r.th.tokenSGR(k, t.Type), t.Value)
+	}
+	if gap := r.width - len(nums) - 2 - ansi.StringWidth(text); k != diff.Context && gap > 0 {
+		paint(&b, r.th.line[k], strings.Repeat(" ", gap))
+	}
+	return b.String()
+}
+
+func paint(b *strings.Builder, sgr, text string) {
+	if sgr == "" {
+		b.WriteString(text)
+		return
+	}
+	b.WriteString(sgr)
+	b.WriteString(text)
+	b.WriteString(ansi.ResetStyle)
+}
+
+func lineText(l diff.Line) string {
+	return sanitize(strings.TrimSuffix(l.Content, "\r"))
 }
 
 func lineNum(n int) string {

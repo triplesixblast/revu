@@ -4,14 +4,30 @@ import (
 	"image/color"
 
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/triplesixblast/revu/internal/diff"
 )
 
+// Diff lines are painted with precomputed SGR sequences indexed by
+// diff.LineKind instead of lipgloss styles: rendering large diffs calls these
+// for every token, and building lipgloss styles there is far too slow.
 type theme struct {
-	addFg, delFg     color.Color
-	file, hunk       lipgloss.Style
-	addLine, delLine lipgloss.Style
-	addNum, delNum   lipgloss.Style
-	addSign, delSign lipgloss.Style
+	addFg, delFg color.Color
+	lineBg       [3]color.Color
+	file, hunk   lipgloss.Style
+	num          [3]string
+	sign         [3]string
+	line         [3]string
+	syntax       *chroma.Style
+	tokens       map[tokenKey]string
+}
+
+type tokenKey struct {
+	kind diff.LineKind
+	tt   chroma.TokenType
 }
 
 // Colors follow GitHub's Primer diff palette, with the dark variants
@@ -21,18 +37,62 @@ func newTheme(dark bool) theme {
 	c := func(light, darkHex string) color.Color {
 		return pick(lipgloss.Color(light), lipgloss.Color(darkHex))
 	}
+	addBg, delBg := c("#e6ffec", "#142e20"), c("#ffebe9", "#301b1e")
 
 	t := theme{
-		addFg: c("#1a7f37", "#3fb950"),
-		delFg: c("#d1242f", "#f85149"),
+		addFg:  c("#1a7f37", "#3fb950"),
+		delFg:  c("#d1242f", "#f85149"),
+		lineBg: [3]color.Color{diff.Addition: addBg, diff.Deletion: delBg},
+		file:   lipgloss.NewStyle().Bold(true).Background(c("#f6f8fa", "#161b22")),
+		hunk:   lipgloss.NewStyle().Foreground(c("#59636e", "#9198a1")).Background(c("#ddf4ff", "#111d2e")),
+		syntax: styles.Get("github"),
+		tokens: map[tokenKey]string{},
 	}
-	t.file = lipgloss.NewStyle().Bold(true).Background(c("#f6f8fa", "#161b22"))
-	t.hunk = lipgloss.NewStyle().Foreground(c("#59636e", "#9198a1")).Background(c("#ddf4ff", "#111d2e"))
-	t.addLine = lipgloss.NewStyle().Background(c("#e6ffec", "#142e20"))
-	t.delLine = lipgloss.NewStyle().Background(c("#ffebe9", "#301b1e"))
-	t.addNum = lipgloss.NewStyle().Faint(true).Background(c("#ccffd8", "#1c4328"))
-	t.delNum = lipgloss.NewStyle().Faint(true).Background(c("#ffd7d5", "#532426"))
-	t.addSign = t.addLine.Foreground(t.addFg)
-	t.delSign = t.delLine.Foreground(t.delFg)
+	if dark {
+		t.syntax = styles.Get("github-dark")
+	}
+	t.num = [3]string{
+		diff.Context:  sgr(ansi.Style{}.Faint()),
+		diff.Addition: sgr(ansi.Style{}.Faint().BackgroundColor(c("#ccffd8", "#1c4328"))),
+		diff.Deletion: sgr(ansi.Style{}.Faint().BackgroundColor(c("#ffd7d5", "#532426"))),
+	}
+	t.sign = [3]string{
+		diff.Addition: sgr(ansi.Style{}.BackgroundColor(addBg).ForegroundColor(t.addFg)),
+		diff.Deletion: sgr(ansi.Style{}.BackgroundColor(delBg).ForegroundColor(t.delFg)),
+	}
+	t.line = [3]string{
+		diff.Addition: sgr(ansi.Style{}.BackgroundColor(addBg)),
+		diff.Deletion: sgr(ansi.Style{}.BackgroundColor(delBg)),
+	}
 	return t
+}
+
+func (t theme) tokenSGR(kind diff.LineKind, tt chroma.TokenType) string {
+	key := tokenKey{kind, tt}
+	if s, ok := t.tokens[key]; ok {
+		return s
+	}
+	var s ansi.Style
+	if bg := t.lineBg[kind]; bg != nil {
+		s = s.BackgroundColor(bg)
+	}
+	e := t.syntax.Get(tt)
+	if e.Colour.IsSet() {
+		s = s.ForegroundColor(lipgloss.Color(e.Colour.String()))
+	}
+	if e.Bold == chroma.Yes {
+		s = s.Bold()
+	}
+	if e.Italic == chroma.Yes {
+		s = s.Italic(true)
+	}
+	t.tokens[key] = sgr(s)
+	return t.tokens[key]
+}
+
+func sgr(s ansi.Style) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s.String()
 }
