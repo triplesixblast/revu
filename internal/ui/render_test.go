@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"reflect"
 	"strings"
 	"testing"
@@ -64,7 +65,7 @@ Binary files a/logo.png and b/logo.png differ
 		"logo.png  +0 -0",
 		"Binary file not shown",
 	}
-	r := renderUnified(files)
+	r := renderUnified(files, 0, newTheme(true))
 	if got := plain(r.lines); !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got %q\nwant %q", got, want)
 	}
@@ -94,9 +95,36 @@ func TestSanitize(t *testing.T) {
 }
 
 func TestRenderLineStripsCR(t *testing.T) {
-	got := ansi.Strip(renderLine(diff.Line{Kind: diff.Context, Content: "x\r", OldNum: 1, NewNum: 1}, 1))
+	r := renderer{th: newTheme(true)}
+	got := ansi.Strip(r.line(diff.Line{Kind: diff.Context, Content: "x\r", OldNum: 1, NewNum: 1}, 1))
 	if got != "1 1   x" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestChangedLinesFillWidth(t *testing.T) {
+	files := parse(t, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n")
+	r := renderUnified(files, 30, newTheme(true))
+	for i, l := range r.lines {
+		w := ansi.StringWidth(l)
+		if ctx := i == 2; ctx && w > 30 || !ctx && w != 30 {
+			t.Errorf("line %d %q: width %d", i, ansi.Strip(l), w)
+		}
+	}
+}
+
+func TestBackgroundColorSwitchesTheme(t *testing.T) {
+	m := sized(New(parse(t, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n"), "test"), 40, 6)
+	if m.Init() == nil {
+		t.Fatal("Init must request the terminal background color")
+	}
+	const lightAddBg = "48;2;230;255;236"
+	if strings.Contains(m.vp.GetContent(), lightAddBg) {
+		t.Fatal("dark theme expected before the terminal replies")
+	}
+	next, _ := m.Update(tea.BackgroundColorMsg{Color: color.White})
+	if !strings.Contains(next.(Model).vp.GetContent(), lightAddBg) {
+		t.Error("light background did not switch to the light theme")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/triplesixblast/revu/internal/diff"
 )
@@ -13,8 +14,6 @@ import (
 const tabWidth = 4
 
 var (
-	fileStyle   = lipgloss.NewStyle().Bold(true)
-	hunkStyle   = lipgloss.NewStyle().Foreground(lipgloss.Cyan)
 	addStyle    = lipgloss.NewStyle().Foreground(lipgloss.Green)
 	delStyle    = lipgloss.NewStyle().Foreground(lipgloss.Red)
 	gutterStyle = lipgloss.NewStyle().Faint(true)
@@ -27,14 +26,20 @@ type rendered struct {
 	hunks []int
 }
 
-func renderUnified(files []*diff.File) rendered {
+type renderer struct {
+	th    theme
+	width int
+}
+
+func renderUnified(files []*diff.File, width int, th theme) rendered {
+	rr := renderer{th: th, width: width}
 	r := rendered{files: make([]int, len(files))}
 	for i, f := range files {
 		if i > 0 {
 			r.lines = append(r.lines, "")
 		}
 		r.files[i] = len(r.lines)
-		r.lines = append(r.lines, fileHeader(f))
+		r.lines = append(r.lines, rr.fileHeader(f))
 		for _, note := range fileNotes(f) {
 			r.lines = append(r.lines, noteStyle.Render(note))
 		}
@@ -47,24 +52,30 @@ func renderUnified(files []*diff.File) rendered {
 			} else {
 				r.hunks = append(r.hunks, len(r.lines))
 			}
-			r.lines = append(r.lines, hunkStyle.Render(hunkHeader(h)))
+			r.lines = append(r.lines, th.hunk.Render(pad(hunkHeader(h), width)))
 			for _, l := range h.Lines {
-				r.lines = append(r.lines, renderLine(l, w))
+				r.lines = append(r.lines, rr.line(l, w))
 			}
 		}
 	}
 	return r
 }
 
-func fileHeader(f *diff.File) string {
+func (r renderer) fileHeader(f *diff.File) string {
 	name := sanitize(f.Path())
 	if f.Status == diff.Renamed || f.Status == diff.Copied {
 		name = sanitize(f.OldPath) + " → " + sanitize(f.NewPath)
 	}
 	added, deleted := f.Stats()
-	return fileStyle.Render(name) + "  " +
-		addStyle.Render(fmt.Sprintf("+%d", added)) + " " +
-		delStyle.Render(fmt.Sprintf("-%d", deleted))
+	head := name + "  "
+	add := fmt.Sprintf("+%d", added)
+	del := fmt.Sprintf("-%d", deleted)
+	rest := r.width - ansi.StringWidth(head+add+" "+del)
+	return r.th.file.Render(head) +
+		r.th.file.Foreground(r.th.addFg).Render(add) +
+		r.th.file.Render(" ") +
+		r.th.file.Foreground(r.th.delFg).Render(del) +
+		r.th.file.Render(strings.Repeat(" ", max(rest, 0)))
 }
 
 func fileNotes(f *diff.File) []string {
@@ -104,16 +115,17 @@ func numWidth(f *diff.File) int {
 	return len(strconv.Itoa(maxNum))
 }
 
-func renderLine(l diff.Line, w int) string {
-	gutter := gutterStyle.Render(fmt.Sprintf("%*s %*s", w, lineNum(l.OldNum), w, lineNum(l.NewNum)))
+func (r renderer) line(l diff.Line, w int) string {
+	nums := fmt.Sprintf("%*s %*s ", w, lineNum(l.OldNum), w, lineNum(l.NewNum))
 	text := sanitize(strings.TrimSuffix(l.Content, "\r"))
+	bodyWidth := r.width - ansi.StringWidth(nums) - 2
 	switch l.Kind {
 	case diff.Addition:
-		return gutter + addStyle.Render(" + "+text)
+		return r.th.addNum.Render(nums) + r.th.addSign.Render("+ ") + r.th.addLine.Render(pad(text, bodyWidth))
 	case diff.Deletion:
-		return gutter + delStyle.Render(" - "+text)
+		return r.th.delNum.Render(nums) + r.th.delSign.Render("- ") + r.th.delLine.Render(pad(text, bodyWidth))
 	default:
-		return gutter + "   " + text
+		return gutterStyle.Render(nums) + "  " + text
 	}
 }
 
@@ -122,6 +134,10 @@ func lineNum(n int) string {
 		return ""
 	}
 	return strconv.Itoa(n)
+}
+
+func pad(s string, w int) string {
+	return s + strings.Repeat(" ", max(w-ansi.StringWidth(s), 0))
 }
 
 // Diff content is untrusted: expand tabs and make control characters visible

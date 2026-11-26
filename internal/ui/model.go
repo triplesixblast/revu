@@ -42,6 +42,7 @@ type Model struct {
 	treeOffset int
 	treeWidth  int
 	width      int
+	dark       bool
 	focus      focus
 	vp         viewport.Model
 }
@@ -53,6 +54,7 @@ func New(files []*diff.File, title string) Model {
 		stats:   make([]fileStats, len(files)),
 		tree:    buildTree(files),
 		entryOf: make([]int, len(files)),
+		dark:    true,
 		vp:      viewport.New(),
 	}
 	for i, f := range files {
@@ -66,13 +68,17 @@ func New(files []*diff.File, title string) Model {
 			m.entryOf[e.file] = i
 		}
 	}
-	r := renderUnified(files)
-	m.starts, m.hunks = r.files, r.hunks
-	m.vp.SetContentLines(r.lines)
+	m.render()
 	if len(files) > 0 {
 		m.cursor = m.entryOf[0]
 	}
 	return m
+}
+
+func (m *Model) render() {
+	r := renderUnified(m.files, m.vp.Width(), newTheme(m.dark))
+	m.starts, m.hunks = r.files, r.hunks
+	m.vp.SetContentLines(r.lines)
 }
 
 func Run(files []*diff.File, title string) error {
@@ -81,13 +87,17 @@ func Run(files []*diff.File, title string) error {
 }
 
 func (m Model) Init() tea.Cmd {
-	return nil
+	return tea.RequestBackgroundColor
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.resize(msg.Width, msg.Height)
+		return m, nil
+	case tea.BackgroundColorMsg:
+		m.dark = msg.IsDark()
+		m.render()
 		return m, nil
 	case tea.MouseClickMsg:
 		m.click(msg.Mouse())
@@ -242,6 +252,7 @@ func (m *Model) resize(width, height int) {
 	}
 	m.vp.SetWidth(diffWidth)
 	m.vp.SetHeight(max(height-1, 0))
+	m.render()
 	m.scrollTree()
 }
 
