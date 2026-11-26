@@ -64,7 +64,13 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "revu: viewed marks will not be saved: %v\n", err)
 	}
-	if err := ui.Run(files, title, store); err != nil {
+	loader := func(f *diff.File) (diff.FileContent, error) {
+		if repo == nil {
+			return diff.FileContent{}, fmt.Errorf("not in a git repository")
+		}
+		return repo.FileContent(ctx, fs.Args(), f)
+	}
+	if err := ui.RunWithContext(files, title, store, loader); err != nil {
 		fmt.Fprintf(stderr, "revu: %v\n", err)
 		return 1
 	}

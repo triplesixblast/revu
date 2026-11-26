@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/triplesixblast/revu/internal/diff"
@@ -99,6 +100,17 @@ func TestRenderLineStripsCR(t *testing.T) {
 	got := ansi.Strip(cellText(r, diff.Line{Kind: diff.Context, Content: "x\r", OldNum: 1, NewNum: 1}))
 	if got != "1 1   x" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestRenderToleratesStaleHighlighting(t *testing.T) {
+	files := parse(t, "diff --git a/f.go b/f.go\n--- a/f.go\n+++ b/f.go\n@@ -1 +1,2 @@\n x\n+y\n")
+	// This models an expanded hunk rendered before its asynchronous syntax
+	// highlighting has caught up.
+	files[0].Hunks[0].Lines = append([]diff.Line{{Kind: diff.Context, OldNum: 0, NewNum: 0, Content: "before"}}, files[0].Hunks[0].Lines...)
+	tokens := []fileTokens{{{{chroma.Token{Type: plainToken, Value: "x"}}}, {{chroma.Token{Type: plainToken, Value: "y"}}}}}
+	if got := renderDiff(renderInput{files: files, tokens: tokens, width: 80, th: newTheme(true)}); len(got.lines) == 0 {
+		t.Error("render produced no lines")
 	}
 }
 

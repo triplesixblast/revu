@@ -14,6 +14,20 @@ import (
 	"github.com/triplesixblast/revu/internal/viewed"
 )
 
+const contextLines = 20
+
+// contextLoader provides the complete old and new versions of one changed
+// file. It is intentionally a UI-level function so the renderer stays usable
+// for diffs read from stdin too.
+type contextLoader func(*diff.File) (diff.FileContent, error)
+
+type expandedMsg struct {
+	file, hunk int
+	before     bool
+	content    diff.FileContent
+	err        error
+}
+
 const minWidthForTree = 60
 
 var statusStyle = lipgloss.NewStyle().Reverse(true)
@@ -51,6 +65,7 @@ type Model struct {
 	deleted    int
 	starts     []int
 	hunks      []int
+	hunkRefs   []hunkRef
 	tree       []treeEntry
 	entryOf    []int
 	cursor     int
@@ -61,9 +76,19 @@ type Model struct {
 	layout     layout
 	focus      focus
 	vp         viewport.Model
+	context    contextLoader
 }
 
 func New(files []*diff.File, title string, store *viewed.Store) Model {
+	return newModel(files, title, store, nil)
+}
+
+// NewWithContext enables expanding unchanged context around hunks.
+func NewWithContext(files []*diff.File, title string, store *viewed.Store, loader contextLoader) Model {
+	return newModel(files, title, store, loader)
+}
+
+func newModel(files []*diff.File, title string, store *viewed.Store, loader contextLoader) Model {
 	if store == nil {
 		store, _ = viewed.Open("")
 	}
@@ -79,6 +104,7 @@ func New(files []*diff.File, title string, store *viewed.Store) Model {
 		entryOf: make([]int, len(files)),
 		dark:    true,
 		vp:      viewport.New(),
+		context: loader,
 	}
 	for i, f := range files {
 		m.keys[i] = viewed.Key(f)
@@ -113,7 +139,7 @@ func (m *Model) render() {
 		split:  split,
 		th:     newTheme(m.dark),
 	})
-	m.starts, m.hunks = r.files, r.hunks
+	m.starts, m.hunks, m.hunkRefs = r.files, r.hunks, r.refs
 	m.vp.SetContentLines(r.lines)
 	if split {
 		m.vp.SetXOffset(0)
@@ -173,6 +199,11 @@ func Run(files []*diff.File, title string, store *viewed.Store) error {
 	return err
 }
 
+func RunWithContext(files []*diff.File, title string, store *viewed.Store, loader contextLoader) error {
+	_, err := tea.NewProgram(NewWithContext(files, title, store, loader)).Run()
+	return err
+}
+
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, highlightCmd(m.files))
 }
@@ -189,6 +220,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case highlightedMsg:
 		m.tokens = msg.tokens
 		m.render()
+		return m, nil
+	case expandedMsg:
+		if msg.err != nil {
+			m.flash = "could not load context: " + msg.err.Error()
+			return m, nil
+		}
+		if added, err := m.files[msg.file].Expand(msg.hunk, msg.before, contextLines, msg.content); err != nil {
+			m.flash = "could not expand context: " + err.Error()
+		} else if added == 0 {
+			m.flash = "no more context"
+		} else {
+			// Any previous highlighter result describes the old line layout.
+			// Drop it before rendering the expanded hunk; a fresh result follows.
+			m.tokens = nil
+			m.emph = make([]fileSpans, len(m.files))
+			for i, f := range m.files {
+				m.emph[i] = wordDiffFile(f)
+			}
+			m.render()
+			return m, highlightCmd(m.files)
+		}
 		return m, nil
 	case tea.MouseClickMsg:
 		m.click(msg.Mouse())
@@ -228,6 +280,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "N":
 			m.jumpHunk(-1)
 			return m, nil
+		case "e":
+			if m.context == nil {
+				m.flash = "context is unavailable for this diff"
+				return m, nil
+			}
+			return m, m.expand(true)
+		case "E":
+			if m.context == nil {
+				m.flash = "context is unavailable for this diff"
+				return m, nil
+			}
+			return m, m.expand(false)
 		}
 		if m.focus == focusTree {
 			m.treeKey(msg.String())
@@ -248,6 +312,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.vp, cmd = m.vp.Update(msg)
 	m.syncCursor()
 	return m, cmd
+}
+
+func (m Model) expand(before bool) tea.Cmd {
+	y := m.vp.YOffset()
+	i := sort.Search(len(m.hunks), func(i int) bool { return m.hunks[i] > y }) - 1
+	if i < 0 || i >= len(m.hunkRefs) {
+		m.flash = "no hunk selected"
+		return nil
+	}
+	ref := m.hunkRefs[i]
+	return func() tea.Msg {
+		content, err := m.context(m.files[ref.file])
+		return expandedMsg{file: ref.file, hunk: ref.hunk, before: before, content: content, err: err}
+	}
 }
 
 func (m *Model) treeKey(key string) {

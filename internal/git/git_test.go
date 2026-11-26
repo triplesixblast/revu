@@ -242,3 +242,25 @@ func TestGitDir(t *testing.T) {
 		t.Errorf("GitDir() = %q, want %q", got, want)
 	}
 }
+
+func TestFileContent(t *testing.T) {
+	r := newTestRepo(t)
+	r.write("a.txt", "one\ntwo\n")
+	r.commit("first")
+	r.write("a.txt", "one\nchanged\n")
+	repo, err := Open(context.Background(), r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := repo.Diff(context.Background(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.FileContent(context.Background(), nil, files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Old, []string{"one", "two"}) || !reflect.DeepEqual(got.New, []string{"one", "changed"}) {
+		t.Errorf("FileContent = %#v", got)
+	}
+}

@@ -25,7 +25,10 @@ type rendered struct {
 	lines []string
 	files []int
 	hunks []int
+	refs  []hunkRef
 }
+
+type hunkRef struct{ file, hunk int }
 
 type renderer struct {
 	th    theme
@@ -56,8 +59,9 @@ func renderDiff(in renderInput) rendered {
 		// A collapsed file keeps one stop per hunk at its header so hunk
 		// indices stay the same whether files are collapsed or not.
 		if collapsed {
-			for range f.Hunks {
+			for j := range f.Hunks {
 				r.hunks = append(r.hunks, r.files[i])
+				r.refs = append(r.refs, hunkRef{i, j})
 			}
 			continue
 		}
@@ -73,6 +77,7 @@ func renderDiff(in renderInput) rendered {
 			} else {
 				r.hunks = append(r.hunks, len(r.lines))
 			}
+			r.refs = append(r.refs, hunkRef{i, j})
 			r.lines = append(r.lines, th.hunk.Render(pad(hunkHeader(h), width)))
 
 			d := hunkDeco{}
@@ -105,10 +110,13 @@ type hunkDeco struct {
 func (d hunkDeco) at(i int) ([]chroma.Token, []span) {
 	var toks []chroma.Token
 	var spans []span
-	if d.tokens != nil {
+	// Highlighting and word-diff decoration are computed asynchronously. A
+	// context expansion can change the number of lines before their result is
+	// replaced, so an absent entry simply renders as plain text for that frame.
+	if i >= 0 && i < len(d.tokens) {
 		toks = d.tokens[i]
 	}
-	if d.emph != nil {
+	if i >= 0 && i < len(d.emph) {
 		spans = d.emph[i]
 	}
 	return toks, spans
