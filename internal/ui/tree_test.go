@@ -131,3 +131,84 @@ func TestViewLinesFitWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestFileJumpKeys(t *testing.T) {
+	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test"), 80, 8)
+	check := func(step string, file int) {
+		t.Helper()
+		if got := m.tree[m.cursor].file; got != file || m.vp.YOffset() != m.starts[file] {
+			t.Errorf("%s: file=%d offset=%d, want %d/%d", step, got, m.vp.YOffset(), file, m.starts[file])
+		}
+	}
+
+	m = press(m, "]")
+	check("]", 1)
+	m = press(m, "]", "]")
+	check("] past the end", 2)
+	m = press(m, "[")
+	check("[", 1)
+	m = press(m, "j", "j", "[")
+	check("[ from the middle of a file", 1)
+	m = press(m, "[")
+	check("[ again", 0)
+	m = press(m, "tab", "]")
+	check("] in tree focus", 1)
+}
+
+func TestHunkJumpKeys(t *testing.T) {
+	m := sized(New(parse(t, `diff --git a/a b/a
+--- a/a
++++ b/a
+@@ -1,2 +1,2 @@
+ 1
+-2
++two
+@@ -20,2 +20,2 @@
+ 20
+-21
++twenty-one
+diff --git a/b b/b
+--- a/b
++++ b/b
+@@ -1 +1 @@
+-x
++y
+`), "test"), 40, 4)
+	if want := []int{0, 5, 10}; !reflect.DeepEqual(m.hunks, want) {
+		t.Fatalf("hunk stops = %v, want %v", m.hunks, want)
+	}
+	for _, step := range []struct {
+		key    string
+		offset int
+	}{{"n", 5}, {"n", 10}, {"n", 10}, {"N", 5}, {"N", 0}, {"N", 0}} {
+		m = press(m, step.key)
+		if got := m.vp.YOffset(); got != step.offset {
+			t.Fatalf("after %s: offset %d, want %d", step.key, got, step.offset)
+		}
+	}
+	m = press(m, "n", "n")
+	if got := m.tree[m.cursor].file; got != 1 {
+		t.Errorf("hunk jump into file b: cursor on file %d, want 1", got)
+	}
+}
+
+func TestClickTreeSelectsFile(t *testing.T) {
+	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test"), 80, 8)
+	click := func(x, y int) {
+		next, _ := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		m = next.(Model)
+	}
+
+	click(3, 3)
+	if m.focus != focusTree || m.tree[m.cursor].file != 2 || m.vp.YOffset() != m.starts[2] {
+		t.Errorf("click on c.txt: focus=%v file=%d offset=%d", m.focus, m.tree[m.cursor].file, m.vp.YOffset())
+	}
+	click(3, 1)
+	if m.tree[m.cursor].file != 2 {
+		t.Error("click on a directory row must not move the cursor")
+	}
+	click(50, 1)
+	if m.focus != focusDiff {
+		t.Error("click on the diff must focus it")
+	}
+}

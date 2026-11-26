@@ -35,6 +35,7 @@ type Model struct {
 	added      int
 	deleted    int
 	starts     []int
+	hunks      []int
 	tree       []treeEntry
 	entryOf    []int
 	cursor     int
@@ -65,9 +66,9 @@ func New(files []*diff.File, title string) Model {
 			m.entryOf[e.file] = i
 		}
 	}
-	lines, starts := renderUnified(files)
-	m.starts = starts
-	m.vp.SetContentLines(lines)
+	r := renderUnified(files)
+	m.starts, m.hunks = r.files, r.hunks
+	m.vp.SetContentLines(r.lines)
 	if len(files) > 0 {
 		m.cursor = m.entryOf[0]
 	}
@@ -88,6 +89,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.resize(msg.Width, msg.Height)
 		return m, nil
+	case tea.MouseClickMsg:
+		m.click(msg.Mouse())
+		return m, nil
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
@@ -98,6 +102,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.focus = focusDiff
 			}
+			return m, nil
+		case "]":
+			m.selectEntry(m.nextFile(m.cursor, 1))
+			return m, nil
+		case "[":
+			m.prevFile()
+			return m, nil
+		case "n":
+			m.jumpHunk(1)
+			return m, nil
+		case "N":
+			m.jumpHunk(-1)
 			return m, nil
 		}
 		if m.focus == focusTree {
@@ -152,6 +168,44 @@ func (m *Model) selectEntry(i int) {
 	m.cursor = i
 	m.vp.SetYOffset(m.starts[m.tree[i].file])
 	m.scrollTree()
+}
+
+func (m *Model) prevFile() {
+	if len(m.files) == 0 {
+		return
+	}
+	if m.vp.YOffset() > m.starts[m.tree[m.cursor].file] {
+		m.selectEntry(m.cursor)
+		return
+	}
+	m.selectEntry(m.nextFile(m.cursor, -1))
+}
+
+func (m *Model) jumpHunk(dir int) {
+	y := m.vp.YOffset()
+	i := sort.SearchInts(m.hunks, y+1)
+	if dir < 0 {
+		i = sort.SearchInts(m.hunks, y) - 1
+	}
+	if i < 0 || i >= len(m.hunks) {
+		return
+	}
+	m.vp.SetYOffset(m.hunks[i])
+	m.syncCursor()
+}
+
+func (m *Model) click(mouse tea.Mouse) {
+	if mouse.Button != tea.MouseLeft {
+		return
+	}
+	if mouse.X >= m.treeWidth {
+		m.focus = focusDiff
+		return
+	}
+	if i := m.treeOffset + mouse.Y; mouse.Y < m.vp.Height() && i < len(m.tree) && m.tree[i].file >= 0 {
+		m.focus = focusTree
+		m.selectEntry(i)
+	}
 }
 
 func (m *Model) syncCursor() {

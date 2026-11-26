@@ -21,26 +21,39 @@ var (
 	noteStyle   = lipgloss.NewStyle().Faint(true).Italic(true)
 )
 
-func renderUnified(files []*diff.File) (out []string, starts []int) {
-	starts = make([]int, len(files))
+type rendered struct {
+	lines []string
+	files []int
+	hunks []int
+}
+
+func renderUnified(files []*diff.File) rendered {
+	r := rendered{files: make([]int, len(files))}
 	for i, f := range files {
 		if i > 0 {
-			out = append(out, "")
+			r.lines = append(r.lines, "")
 		}
-		starts[i] = len(out)
-		out = append(out, fileHeader(f))
+		r.files[i] = len(r.lines)
+		r.lines = append(r.lines, fileHeader(f))
 		for _, note := range fileNotes(f) {
-			out = append(out, noteStyle.Render(note))
+			r.lines = append(r.lines, noteStyle.Render(note))
 		}
 		w := numWidth(f)
-		for _, h := range f.Hunks {
-			out = append(out, hunkStyle.Render(hunkHeader(h)))
+		for j, h := range f.Hunks {
+			// The first hunk is reached at its file header, otherwise jumping
+			// from a file to its first hunk would only move a line or two.
+			if j == 0 {
+				r.hunks = append(r.hunks, r.files[i])
+			} else {
+				r.hunks = append(r.hunks, len(r.lines))
+			}
+			r.lines = append(r.lines, hunkStyle.Render(hunkHeader(h)))
 			for _, l := range h.Lines {
-				out = append(out, renderLine(l, w))
+				r.lines = append(r.lines, renderLine(l, w))
 			}
 		}
 	}
-	return out, starts
+	return r
 }
 
 func fileHeader(f *diff.File) string {
