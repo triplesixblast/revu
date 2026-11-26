@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"charm.land/bubbles/v2/viewport"
@@ -12,24 +13,64 @@ import (
 	"github.com/triplesixblast/revu/internal/diff"
 )
 
+const minWidthForTree = 60
+
 var statusStyle = lipgloss.NewStyle().Reverse(true)
 
+type focus int
+
+const (
+	focusDiff focus = iota
+	focusTree
+)
+
+type fileStats struct {
+	added, deleted int
+}
+
 type Model struct {
-	title   string
-	files   int
-	added   int
-	deleted int
-	vp      viewport.Model
+	title      string
+	files      []*diff.File
+	stats      []fileStats
+	added      int
+	deleted    int
+	starts     []int
+	tree       []treeEntry
+	entryOf    []int
+	cursor     int
+	treeOffset int
+	treeWidth  int
+	width      int
+	focus      focus
+	vp         viewport.Model
 }
 
 func New(files []*diff.File, title string) Model {
-	m := Model{title: sanitize(title), files: len(files), vp: viewport.New()}
-	for _, f := range files {
+	m := Model{
+		title:   sanitize(title),
+		files:   files,
+		stats:   make([]fileStats, len(files)),
+		tree:    buildTree(files),
+		entryOf: make([]int, len(files)),
+		vp:      viewport.New(),
+	}
+	for i, f := range files {
 		a, d := f.Stats()
+		m.stats[i] = fileStats{a, d}
 		m.added += a
 		m.deleted += d
 	}
-	m.vp.SetContentLines(renderUnified(files))
+	for i, e := range m.tree {
+		if e.file >= 0 {
+			m.entryOf[e.file] = i
+		}
+	}
+	lines, starts := renderUnified(files)
+	m.starts = starts
+	m.vp.SetContentLines(lines)
+	if len(files) > 0 {
+		m.cursor = m.entryOf[0]
+	}
 	return m
 }
 
@@ -45,41 +86,133 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.vp.SetWidth(msg.Width)
-		m.vp.SetHeight(max(msg.Height-1, 0))
+		m.resize(msg.Width, msg.Height)
 		return m, nil
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
+		case "tab":
+			if m.treeWidth > 0 && m.focus == focusDiff {
+				m.focus = focusTree
+			} else {
+				m.focus = focusDiff
+			}
+			return m, nil
+		}
+		if m.focus == focusTree {
+			m.treeKey(msg.String())
+			return m, nil
+		}
+		switch msg.String() {
 		case "g", "home":
 			m.vp.GotoTop()
+			m.syncCursor()
 			return m, nil
 		case "G", "end":
 			m.vp.GotoBottom()
+			m.syncCursor()
 			return m, nil
 		}
 	}
 	var cmd tea.Cmd
 	m.vp, cmd = m.vp.Update(msg)
+	m.syncCursor()
 	return m, cmd
 }
 
+func (m *Model) treeKey(key string) {
+	switch key {
+	case "j", "down":
+		m.selectEntry(m.nextFile(m.cursor, 1))
+	case "k", "up":
+		m.selectEntry(m.nextFile(m.cursor, -1))
+	case "g", "home":
+		m.selectEntry(m.nextFile(-1, 1))
+	case "G", "end":
+		m.selectEntry(m.nextFile(len(m.tree), -1))
+	case "enter", "l", "right":
+		m.focus = focusDiff
+	}
+}
+
+func (m Model) nextFile(from, dir int) int {
+	for i := from + dir; i >= 0 && i < len(m.tree); i += dir {
+		if m.tree[i].file >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Model) selectEntry(i int) {
+	if i < 0 {
+		return
+	}
+	m.cursor = i
+	m.vp.SetYOffset(m.starts[m.tree[i].file])
+	m.scrollTree()
+}
+
+func (m *Model) syncCursor() {
+	if len(m.starts) == 0 {
+		return
+	}
+	y := m.vp.YOffset()
+	file := sort.Search(len(m.starts), func(i int) bool { return m.starts[i] > y }) - 1
+	m.cursor = m.entryOf[max(file, 0)]
+	m.scrollTree()
+}
+
+func (m *Model) scrollTree() {
+	h := m.vp.Height()
+	if m.cursor < m.treeOffset {
+		m.treeOffset = m.cursor
+	}
+	if h > 0 && m.cursor >= m.treeOffset+h {
+		m.treeOffset = m.cursor - h + 1
+	}
+}
+
+func (m *Model) resize(width, height int) {
+	m.width = width
+	m.treeWidth = 0
+	if width >= minWidthForTree && len(m.files) > 1 {
+		m.treeWidth = min(max(width/4, 24), 40)
+	}
+	diffWidth := width
+	if m.treeWidth > 0 {
+		diffWidth -= m.treeWidth + 1
+	} else {
+		m.focus = focusDiff
+	}
+	m.vp.SetWidth(diffWidth)
+	m.vp.SetHeight(max(height-1, 0))
+	m.scrollTree()
+}
+
 func (m Model) View() tea.View {
-	v := tea.NewView(m.vp.View() + "\n" + m.statusBar())
+	body := m.vp.View()
+	if m.treeWidth > 0 {
+		body = lipgloss.JoinHorizontal(lipgloss.Top, m.treeView(), body)
+	}
+	v := tea.NewView(body + "\n" + m.statusBar())
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
 func (m Model) statusBar() string {
-	width := m.vp.Width()
 	noun := "files"
-	if m.files == 1 {
+	if len(m.files) == 1 {
 		noun = "file"
 	}
-	left := fmt.Sprintf(" %s · %d %s +%d -%d ", m.title, m.files, noun, m.added, m.deleted)
-	right := fmt.Sprintf(" %3.f%% · q quit ", m.vp.ScrollPercent()*100)
-	gap := max(width-ansi.StringWidth(left)-ansi.StringWidth(right), 0)
-	return statusStyle.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, width, "…"))
+	hint := "q quit"
+	if m.treeWidth > 0 {
+		hint = "tab files · q quit"
+	}
+	left := fmt.Sprintf(" %s · %d %s +%d -%d ", m.title, len(m.files), noun, m.added, m.deleted)
+	right := fmt.Sprintf(" %3.f%% · %s ", m.vp.ScrollPercent()*100, hint)
+	gap := max(m.width-ansi.StringWidth(left)-ansi.StringWidth(right), 0)
+	return statusStyle.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, m.width, "…"))
 }

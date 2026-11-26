@@ -64,8 +64,12 @@ Binary files a/logo.png and b/logo.png differ
 		"logo.png  +0 -0",
 		"Binary file not shown",
 	}
-	if got := plain(renderUnified(files)); !reflect.DeepEqual(got, want) {
+	lines, starts := renderUnified(files)
+	if got := plain(lines); !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got %q\nwant %q", got, want)
+	}
+	if want := []int{0, 7, 10, 13}; !reflect.DeepEqual(starts, want) {
+		t.Errorf("starts = %v, want %v", starts, want)
 	}
 }
 

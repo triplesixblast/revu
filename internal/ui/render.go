@@ -21,12 +21,13 @@ var (
 	noteStyle   = lipgloss.NewStyle().Faint(true).Italic(true)
 )
 
-func renderUnified(files []*diff.File) []string {
-	var out []string
+func renderUnified(files []*diff.File) (out []string, starts []int) {
+	starts = make([]int, len(files))
 	for i, f := range files {
 		if i > 0 {
 			out = append(out, "")
 		}
+		starts[i] = len(out)
 		out = append(out, fileHeader(f))
 		for _, note := range fileNotes(f) {
 			out = append(out, noteStyle.Render(note))
@@ -39,7 +40,7 @@ func renderUnified(files []*diff.File) []string {
 			}
 		}
 	}
-	return out
+	return out, starts
 }
 
 func fileHeader(f *diff.File) string {
