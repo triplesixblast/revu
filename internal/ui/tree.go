@@ -100,9 +100,12 @@ func (m Model) treeRow(i int) string {
 	}
 
 	f, s := m.files[e.file], m.stats[e.file]
-	letter := string("MADRC"[f.Status])
+	letter, letterStyle := string("MADRC"[f.Status]), statusStyles[f.Status]
+	if m.viewed[e.file] {
+		letter, letterStyle = "✓", addStyle
+	}
 	stats := fmt.Sprintf("+%d -%d", s.added, s.deleted)
-	fixed := len(indent) + len(letter) + 1 + 1 + len(stats)
+	fixed := len(indent) + ansi.StringWidth(letter) + 1 + 1 + len(stats)
 	name := ansi.Truncate(sanitize(e.name), max(m.treeWidth-fixed, 1), "…")
 	gap := strings.Repeat(" ", max(m.treeWidth-fixed-ansi.StringWidth(name), 0)+1)
 
@@ -113,7 +116,10 @@ func (m Model) treeRow(i int) string {
 		}
 		return indent + style.Render(fit(letter+" "+name+gap+stats, m.treeWidth-len(indent)))
 	}
-	return indent + statusStyles[f.Status].Render(letter) + " " + name + gap + gutterStyle.Render(stats)
+	if m.viewed[e.file] {
+		name = gutterStyle.Render(name)
+	}
+	return indent + letterStyle.Render(letter) + " " + name + gap + gutterStyle.Render(stats)
 }
 
 func fit(s string, w int) string {

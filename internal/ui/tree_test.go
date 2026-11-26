@@ -64,7 +64,7 @@ func TestBuildTree(t *testing.T) {
 }
 
 func TestTreeNavigationScrollsDiff(t *testing.T) {
-	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test"), 80, 8)
+	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test", nil), 80, 8)
 	if m.treeWidth == 0 {
 		t.Fatal("tree should be visible at width 80")
 	}
@@ -86,7 +86,7 @@ func TestTreeNavigationScrollsDiff(t *testing.T) {
 }
 
 func TestDiffScrollSyncsTreeCursor(t *testing.T) {
-	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test"), 80, 8)
+	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test", nil), 80, 8)
 
 	m = press(m, strings.Split(strings.Repeat("j", m.starts[1]-1), "")...)
 	if got := m.tree[m.cursor].file; got != 0 {
@@ -99,7 +99,7 @@ func TestDiffScrollSyncsTreeCursor(t *testing.T) {
 }
 
 func TestTreeHiddenWhenNarrowOrSingleFile(t *testing.T) {
-	m := sized(New(parse(t, fakeDiff("a.txt", "b.txt")), "test"), 50, 8)
+	m := sized(New(parse(t, fakeDiff("a.txt", "b.txt")), "test", nil), 50, 8)
 	if m.treeWidth != 0 {
 		t.Errorf("width 50: treeWidth = %d, want 0", m.treeWidth)
 	}
@@ -107,7 +107,7 @@ func TestTreeHiddenWhenNarrowOrSingleFile(t *testing.T) {
 		t.Error("tab must not focus a hidden tree")
 	}
 
-	m = sized(New(parse(t, fakeDiff("a.txt")), "test"), 120, 8)
+	m = sized(New(parse(t, fakeDiff("a.txt")), "test", nil), 120, 8)
 	if m.treeWidth != 0 {
 		t.Errorf("single file: treeWidth = %d, want 0", m.treeWidth)
 	}
@@ -115,7 +115,7 @@ func TestTreeHiddenWhenNarrowOrSingleFile(t *testing.T) {
 
 func TestViewLinesFitWidth(t *testing.T) {
 	long := strings.Repeat("very-long-directory-name/", 3) + "and-an-even-longer-file-name.go"
-	m := sized(New(parse(t, fakeDiff("a.txt", long, "тест/файл.txt")), "test"), 80, 10)
+	m := sized(New(parse(t, fakeDiff("a.txt", long, "тест/файл.txt")), "test", nil), 80, 10)
 	for _, focus := range []string{"", "tab"} {
 		if focus != "" {
 			m = press(m, focus)
@@ -133,7 +133,7 @@ func TestViewLinesFitWidth(t *testing.T) {
 }
 
 func TestFileJumpKeys(t *testing.T) {
-	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test"), 80, 8)
+	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test", nil), 80, 8)
 	check := func(step string, file int) {
 		t.Helper()
 		if got := m.tree[m.cursor].file; got != file || m.vp.YOffset() != m.starts[file] {
@@ -173,7 +173,7 @@ diff --git a/b b/b
 @@ -1 +1 @@
 -x
 +y
-`), "test"), 40, 4)
+`), "test", nil), 40, 4)
 	if want := []int{0, 5, 10}; !reflect.DeepEqual(m.hunks, want) {
 		t.Fatalf("hunk stops = %v, want %v", m.hunks, want)
 	}
@@ -193,7 +193,7 @@ diff --git a/b b/b
 }
 
 func TestClickTreeSelectsFile(t *testing.T) {
-	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test"), 80, 8)
+	m := sized(New(parse(t, fakeDiff("a.txt", "dir/b.txt", "dir/c.txt")), "test", nil), 80, 8)
 	click := func(x, y int) {
 		next, _ := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 		m = next.(Model)

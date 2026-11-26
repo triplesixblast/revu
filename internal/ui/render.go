@@ -32,7 +32,18 @@ type renderer struct {
 	width int
 }
 
-func renderDiff(files []*diff.File, tokens []fileTokens, emph []fileSpans, width int, th theme, split bool) rendered {
+type renderInput struct {
+	files  []*diff.File
+	tokens []fileTokens
+	emph   []fileSpans
+	viewed []bool
+	width  int
+	split  bool
+	th     theme
+}
+
+func renderDiff(in renderInput) rendered {
+	files, tokens, emph, width, th, split := in.files, in.tokens, in.emph, in.width, in.th, in.split
 	rr := renderer{th: th, width: width}
 	r := rendered{files: make([]int, len(files))}
 	for i, f := range files {
@@ -40,7 +51,16 @@ func renderDiff(files []*diff.File, tokens []fileTokens, emph []fileSpans, width
 			r.lines = append(r.lines, "")
 		}
 		r.files[i] = len(r.lines)
-		r.lines = append(r.lines, rr.fileHeader(f))
+		collapsed := in.viewed != nil && in.viewed[i]
+		r.lines = append(r.lines, rr.fileHeader(f, collapsed))
+		// A collapsed file keeps one stop per hunk at its header so hunk
+		// indices stay the same whether files are collapsed or not.
+		if collapsed {
+			for range f.Hunks {
+				r.hunks = append(r.hunks, r.files[i])
+			}
+			continue
+		}
 		for _, note := range fileNotes(f) {
 			r.lines = append(r.lines, noteStyle.Render(note))
 		}
@@ -94,7 +114,7 @@ func (d hunkDeco) at(i int) ([]chroma.Token, []span) {
 	return toks, spans
 }
 
-func (r renderer) fileHeader(f *diff.File) string {
+func (r renderer) fileHeader(f *diff.File, viewed bool) string {
 	name := sanitize(f.Path())
 	if f.Status == diff.Renamed || f.Status == diff.Copied {
 		name = sanitize(f.OldPath) + " → " + sanitize(f.NewPath)
@@ -103,11 +123,16 @@ func (r renderer) fileHeader(f *diff.File) string {
 	head := name + "  "
 	add := fmt.Sprintf("+%d", added)
 	del := fmt.Sprintf("-%d", deleted)
-	rest := r.width - ansi.StringWidth(head+add+" "+del)
+	mark := ""
+	if viewed {
+		mark = "  ✓ Viewed"
+	}
+	rest := r.width - ansi.StringWidth(head+add+" "+del+mark)
 	return r.th.file.Render(head) +
 		r.th.file.Foreground(r.th.addFg).Render(add) +
 		r.th.file.Render(" ") +
 		r.th.file.Foreground(r.th.delFg).Render(del) +
+		r.th.file.Foreground(r.th.addFg).Render(mark) +
 		r.th.file.Render(strings.Repeat(" ", max(rest, 0)))
 }
 

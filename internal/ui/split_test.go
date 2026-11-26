@@ -30,7 +30,7 @@ func TestSplitRows(t *testing.T) {
 
 func TestSplitRendering(t *testing.T) {
 	files := parse(t, splitDiff)
-	r := renderDiff(files, nil, nil, 41, newTheme(true), true)
+	r := renderDiff(renderInput{files: files, width: 41, th: newTheme(true), split: true})
 	want := []string{
 		"f.txt  +2 -2                             ",
 		"@@ -1,4 +1,4 @@                          ",
@@ -52,7 +52,7 @@ func TestSplitRendering(t *testing.T) {
 
 func TestSplitTruncatesLongLines(t *testing.T) {
 	files := parse(t, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-"+strings.Repeat("x", 50)+"\n+short\n")
-	r := renderDiff(files, nil, nil, 31, newTheme(true), true)
+	r := renderDiff(renderInput{files: files, width: 31, th: newTheme(true), split: true})
 	row := ansi.Strip(r.lines[2])
 	left, right, _ := strings.Cut(row, "│")
 	if ansi.StringWidth(left) != 15 || !strings.HasSuffix(left, "…") || !strings.HasPrefix(right, "1 + short") {
@@ -61,7 +61,7 @@ func TestSplitTruncatesLongLines(t *testing.T) {
 }
 
 func TestSplitToggleKeepsCurrentFile(t *testing.T) {
-	m := sized(New(parse(t, fakeDiff("a.txt", "b.txt", "c.txt")), "test"), 100, 8)
+	m := sized(New(parse(t, fakeDiff("a.txt", "b.txt", "c.txt")), "test", nil), 100, 8)
 	if m.isSplit() {
 		t.Fatal("width 100 should start unified")
 	}
@@ -78,10 +78,10 @@ func TestSplitToggleKeepsCurrentFile(t *testing.T) {
 
 func TestAutoSplitByWidth(t *testing.T) {
 	files := parse(t, fakeDiff("a.txt"))
-	if m := sized(New(files, "test"), 200, 8); !m.isSplit() {
+	if m := sized(New(files, "test", nil), 200, 8); !m.isSplit() {
 		t.Error("width 200 should switch to split automatically")
 	}
-	m := press(sized(New(files, "test"), 200, 8), "s")
+	m := press(sized(New(files, "test", nil), 200, 8), "s")
 	if m = sized(m, 220, 8); m.isSplit() {
 		t.Error("an explicit unified choice must survive a resize")
 	}
@@ -103,7 +103,7 @@ func TestSplitToggleKeepsCurrentHunk(t *testing.T) {
 +X
 +Y
  z
-`), "test"), 100, 4)
+`), "test", nil), 100, 4)
 	m = press(m, "n")
 	if m.vp.YOffset() != m.hunks[1] {
 		t.Fatalf("n: offset %d, want hunk stop %d", m.vp.YOffset(), m.hunks[1])

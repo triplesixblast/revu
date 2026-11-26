@@ -53,8 +53,8 @@ func TestHighlightingKeepsText(t *testing.T) {
 `)
 	tokens := highlightAll(files)
 	th := newTheme(true)
-	plainLines := renderDiff(files, nil, nil, 60, th, false).lines
-	colored := renderDiff(files, tokens, nil, 60, th, false).lines
+	plainLines := renderDiff(renderInput{files: files, width: 60, th: th}).lines
+	colored := renderDiff(renderInput{files: files, tokens: tokens, width: 60, th: th}).lines
 	if !reflect.DeepEqual(plain(colored), plain(plainLines)) {
 		t.Errorf("highlighting changed the text:\n got %q\nwant %q", plain(colored), plain(plainLines))
 	}
@@ -65,7 +65,7 @@ func TestHighlightingKeepsText(t *testing.T) {
 
 func TestHighlightingArrivesInBackground(t *testing.T) {
 	files := parse(t, goDiff)
-	m := sized(New(files, "test"), 60, 8)
+	m := sized(New(files, "test", nil), 60, 8)
 	if m.tokens != nil {
 		t.Fatal("highlighting must not block New")
 	}

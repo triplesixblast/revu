@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/triplesixblast/revu/internal/diff"
 	"github.com/triplesixblast/revu/internal/git"
 	"github.com/triplesixblast/revu/internal/ui"
+	"github.com/triplesixblast/revu/internal/viewed"
 )
 
 var version = "dev"
@@ -48,7 +50,8 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	files, title, err := load(context.Background(), fs.Args(), paths, stdin)
+	ctx := context.Background()
+	files, title, repo, err := load(ctx, fs.Args(), paths, stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "revu: %v\n", err)
 		return 1
@@ -57,28 +60,44 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "No changes.")
 		return 0
 	}
-	if err := ui.Run(files, title); err != nil {
+	store, err := openStore(ctx, repo)
+	if err != nil {
+		fmt.Fprintf(stderr, "revu: viewed marks will not be saved: %v\n", err)
+	}
+	if err := ui.Run(files, title, store); err != nil {
 		fmt.Fprintf(stderr, "revu: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func load(ctx context.Context, revs, paths []string, stdin *os.File) ([]*diff.File, string, error) {
+func load(ctx context.Context, revs, paths []string, stdin *os.File) ([]*diff.File, string, *git.Repo, error) {
 	if len(revs) == 0 && len(paths) == 0 && isRedirected(stdin) {
 		files, err := diff.Parse(stdin)
-		return files, "stdin", err
+		repo, _ := git.Open(ctx, ".")
+		return files, "stdin", repo, err
 	}
 	repo, err := git.Open(ctx, ".")
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	files, err := repo.Diff(ctx, revs, paths)
 	title := "working tree"
 	if len(revs) > 0 {
 		title = strings.Join(revs, " ")
 	}
-	return files, title, err
+	return files, title, repo, err
+}
+
+func openStore(ctx context.Context, repo *git.Repo) (*viewed.Store, error) {
+	if repo == nil {
+		return nil, nil
+	}
+	dir, err := repo.GitDir(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return viewed.Open(filepath.Join(dir, "revu", "viewed"))
 }
 
 func isRedirected(f *os.File) bool {

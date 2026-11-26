@@ -65,7 +65,7 @@ Binary files a/logo.png and b/logo.png differ
 		"logo.png  +0 -0",
 		"Binary file not shown",
 	}
-	r := renderDiff(files, nil, nil, 0, newTheme(true), false)
+	r := renderDiff(renderInput{files: files, width: 0, th: newTheme(true)})
 	if got := plain(r.lines); !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got %q\nwant %q", got, want)
 	}
@@ -104,7 +104,7 @@ func TestRenderLineStripsCR(t *testing.T) {
 
 func TestChangedLinesFillWidth(t *testing.T) {
 	files := parse(t, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n")
-	r := renderDiff(files, nil, nil, 30, newTheme(true), false)
+	r := renderDiff(renderInput{files: files, width: 30, th: newTheme(true)})
 	for i, l := range r.lines {
 		w := ansi.StringWidth(l)
 		if ctx := i == 2; ctx && w > 30 || !ctx && w != 30 {
@@ -114,7 +114,7 @@ func TestChangedLinesFillWidth(t *testing.T) {
 }
 
 func TestBackgroundColorSwitchesTheme(t *testing.T) {
-	m := sized(New(parse(t, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n"), "test"), 40, 6)
+	m := sized(New(parse(t, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n"), "test", nil), 40, 6)
 	if m.Init() == nil {
 		t.Fatal("Init must request the terminal background color")
 	}
@@ -129,7 +129,7 @@ func TestBackgroundColorSwitchesTheme(t *testing.T) {
 }
 
 func TestQuitKey(t *testing.T) {
-	m := New(nil, "test")
+	m := New(nil, "test", nil)
 	_, cmd := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 	if cmd == nil {
 		t.Fatal("expected a command")
@@ -140,14 +140,15 @@ func TestQuitKey(t *testing.T) {
 }
 
 func TestStatusBarFitsWidth(t *testing.T) {
-	m := New(parse(t, "diff --git a/f b/f\n@@ -1 +1 @@\n-a\n+b\n"), "HEAD~1")
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 20, Height: 10})
-	bar := next.(Model).statusBar()
-	if w := ansi.StringWidth(bar); w != 20 {
-		t.Errorf("status bar width = %d, want 20", w)
-	}
-	if !strings.Contains(ansi.Strip(bar), "1 file +1") {
-		t.Errorf("status bar = %q", ansi.Strip(bar))
+	m := New(parse(t, "diff --git a/f b/f\n@@ -1 +1 @@\n-a\n+b\n"), "HEAD~1", nil)
+	for _, width := range []int{20, 80} {
+		bar := sized(m, width, 10).statusBar()
+		if w := ansi.StringWidth(bar); w != width {
+			t.Errorf("status bar width = %d, want %d", w, width)
+		}
+		if width == 80 && !strings.Contains(ansi.Strip(bar), "0/1 viewed · +1 -1") {
+			t.Errorf("status bar = %q", ansi.Strip(bar))
+		}
 	}
 }
 

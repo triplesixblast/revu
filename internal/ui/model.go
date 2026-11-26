@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/triplesixblast/revu/internal/diff"
+	"github.com/triplesixblast/revu/internal/viewed"
 )
 
 const minWidthForTree = 60
@@ -42,6 +43,10 @@ type Model struct {
 	tokens     []fileTokens
 	emph       []fileSpans
 	stats      []fileStats
+	store      *viewed.Store
+	keys       []string
+	viewed     []bool
+	flash      string
 	added      int
 	deleted    int
 	starts     []int
@@ -58,18 +63,26 @@ type Model struct {
 	vp         viewport.Model
 }
 
-func New(files []*diff.File, title string) Model {
+func New(files []*diff.File, title string, store *viewed.Store) Model {
+	if store == nil {
+		store, _ = viewed.Open("")
+	}
 	m := Model{
 		title:   sanitize(title),
 		files:   files,
 		stats:   make([]fileStats, len(files)),
+		store:   store,
+		keys:    make([]string, len(files)),
+		viewed:  make([]bool, len(files)),
+		emph:    make([]fileSpans, len(files)),
 		tree:    buildTree(files),
 		entryOf: make([]int, len(files)),
 		dark:    true,
 		vp:      viewport.New(),
 	}
-	m.emph = make([]fileSpans, len(files))
 	for i, f := range files {
+		m.keys[i] = viewed.Key(f)
+		m.viewed[i] = store.Has(m.keys[i])
 		m.emph[i] = wordDiffFile(f)
 		a, d := f.Stats()
 		m.stats[i] = fileStats{a, d}
@@ -91,7 +104,15 @@ func New(files []*diff.File, title string) Model {
 func (m *Model) render() {
 	a, ok := m.anchor()
 	split := m.isSplit()
-	r := renderDiff(m.files, m.tokens, m.emph, m.vp.Width(), newTheme(m.dark), split)
+	r := renderDiff(renderInput{
+		files:  m.files,
+		tokens: m.tokens,
+		emph:   m.emph,
+		viewed: m.viewed,
+		width:  m.vp.Width(),
+		split:  split,
+		th:     newTheme(m.dark),
+	})
 	m.starts, m.hunks = r.files, r.hunks
 	m.vp.SetContentLines(r.lines)
 	if split {
@@ -147,8 +168,8 @@ func (m *Model) restore(a anchor, total int) {
 	m.vp.SetYOffset(min(base+a.delta, end-1))
 }
 
-func Run(files []*diff.File, title string) error {
-	_, err := tea.NewProgram(New(files, title)).Run()
+func Run(files []*diff.File, title string, store *viewed.Store) error {
+	_, err := tea.NewProgram(New(files, title, store)).Run()
 	return err
 }
 
@@ -173,9 +194,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.click(msg.Mouse())
 		return m, nil
 	case tea.KeyPressMsg:
+		m.flash = ""
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
+		case "v":
+			m.toggleViewed()
+			return m, nil
 		case "tab":
 			if m.treeWidth > 0 && m.focus == focusDiff {
 				m.focus = focusTree
@@ -256,6 +281,30 @@ func (m *Model) selectEntry(i int) {
 	m.cursor = i
 	m.vp.SetYOffset(m.starts[m.tree[i].file])
 	m.scrollTree()
+}
+
+func (m *Model) toggleViewed() {
+	if len(m.files) == 0 {
+		return
+	}
+	file := m.tree[m.cursor].file
+	m.viewed[file] = !m.viewed[file]
+	if err := m.store.Set(m.keys[file], m.viewed[file]); err != nil {
+		m.flash = "could not save viewed mark: " + err.Error()
+	}
+	m.render()
+	if !m.viewed[file] {
+		m.selectEntry(m.cursor)
+		return
+	}
+	next := m.nextFile(m.cursor, 1)
+	for next >= 0 && m.viewed[m.tree[next].file] {
+		next = m.nextFile(next, 1)
+	}
+	if next < 0 {
+		next = m.cursor
+	}
+	m.selectEntry(next)
 }
 
 func (m *Model) prevFile() {
@@ -345,15 +394,20 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) statusBar() string {
-	noun := "files"
-	if len(m.files) == 1 {
-		noun = "file"
-	}
 	hint := "q quit"
 	if m.treeWidth > 0 {
 		hint = "tab files · q quit"
 	}
-	left := fmt.Sprintf(" %s · %d %s +%d -%d ", m.title, len(m.files), noun, m.added, m.deleted)
+	seen := 0
+	for _, v := range m.viewed {
+		if v {
+			seen++
+		}
+	}
+	left := fmt.Sprintf(" %s · %d/%d viewed · +%d -%d ", m.title, seen, len(m.files), m.added, m.deleted)
+	if m.flash != "" {
+		left = " " + sanitize(m.flash) + " "
+	}
 	mode := "unified"
 	if m.isSplit() {
 		mode = "split"
