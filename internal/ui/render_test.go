@@ -65,7 +65,7 @@ Binary files a/logo.png and b/logo.png differ
 		"logo.png  +0 -0",
 		"Binary file not shown",
 	}
-	r := renderUnified(files, nil, nil, 0, newTheme(true))
+	r := renderDiff(files, nil, nil, 0, newTheme(true), false)
 	if got := plain(r.lines); !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got %q\nwant %q", got, want)
 	}
@@ -96,7 +96,7 @@ func TestSanitize(t *testing.T) {
 
 func TestRenderLineStripsCR(t *testing.T) {
 	r := renderer{th: newTheme(true)}
-	got := ansi.Strip(r.line(diff.Line{Kind: diff.Context, Content: "x\r", OldNum: 1, NewNum: 1}, 1, nil, nil))
+	got := ansi.Strip(cellText(r, diff.Line{Kind: diff.Context, Content: "x\r", OldNum: 1, NewNum: 1}))
 	if got != "1 1   x" {
 		t.Errorf("got %q", got)
 	}
@@ -104,7 +104,7 @@ func TestRenderLineStripsCR(t *testing.T) {
 
 func TestChangedLinesFillWidth(t *testing.T) {
 	files := parse(t, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n")
-	r := renderUnified(files, nil, nil, 30, newTheme(true))
+	r := renderDiff(files, nil, nil, 30, newTheme(true), false)
 	for i, l := range r.lines {
 		w := ansi.StringWidth(l)
 		if ctx := i == 2; ctx && w > 30 || !ctx && w != 30 {
@@ -149,4 +149,9 @@ func TestStatusBarFitsWidth(t *testing.T) {
 	if !strings.Contains(ansi.Strip(bar), "1 file +1") {
 		t.Errorf("status bar = %q", ansi.Strip(bar))
 	}
+}
+
+func cellText(r renderer, l diff.Line) string {
+	s, _ := r.cell(l, "1 1 ", nil, nil)
+	return s
 }

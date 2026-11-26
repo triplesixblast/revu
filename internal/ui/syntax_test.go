@@ -53,8 +53,8 @@ func TestHighlightingKeepsText(t *testing.T) {
 `)
 	tokens := highlightAll(files)
 	th := newTheme(true)
-	plainLines := renderUnified(files, nil, nil, 60, th).lines
-	colored := renderUnified(files, tokens, nil, 60, th).lines
+	plainLines := renderDiff(files, nil, nil, 60, th, false).lines
+	colored := renderDiff(files, tokens, nil, 60, th, false).lines
 	if !reflect.DeepEqual(plain(colored), plain(plainLines)) {
 		t.Errorf("highlighting changed the text:\n got %q\nwant %q", plain(colored), plain(plainLines))
 	}

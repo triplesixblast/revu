@@ -32,18 +32,10 @@ type renderer struct {
 	width int
 }
 
-func renderUnified(files []*diff.File, tokens []fileTokens, emph []fileSpans, width int, th theme) rendered {
+func renderDiff(files []*diff.File, tokens []fileTokens, emph []fileSpans, width int, th theme, split bool) rendered {
 	rr := renderer{th: th, width: width}
 	r := rendered{files: make([]int, len(files))}
 	for i, f := range files {
-		var ft fileTokens
-		if tokens != nil {
-			ft = tokens[i]
-		}
-		var fe fileSpans
-		if emph != nil {
-			fe = emph[i]
-		}
 		if i > 0 {
 			r.lines = append(r.lines, "")
 		}
@@ -62,20 +54,44 @@ func renderUnified(files []*diff.File, tokens []fileTokens, emph []fileSpans, wi
 				r.hunks = append(r.hunks, len(r.lines))
 			}
 			r.lines = append(r.lines, th.hunk.Render(pad(hunkHeader(h), width)))
+
+			d := hunkDeco{}
+			if tokens != nil && tokens[i] != nil {
+				d.tokens = tokens[i][j]
+			}
+			if emph != nil && emph[i] != nil {
+				d.emph = emph[i][j]
+			}
+			if split {
+				r.lines = append(r.lines, rr.splitHunk(h, w, d)...)
+				continue
+			}
 			for k, l := range h.Lines {
-				var toks []chroma.Token
-				if ft != nil {
-					toks = ft[j][k]
-				}
-				var spans []span
-				if fe != nil {
-					spans = fe[j][k]
-				}
-				r.lines = append(r.lines, rr.line(l, w, toks, spans))
+				nums := fmt.Sprintf("%*s %*s ", w, lineNum(l.OldNum), w, lineNum(l.NewNum))
+				toks, spans := d.at(k)
+				s, sw := rr.cell(l, nums, toks, spans)
+				r.lines = append(r.lines, rr.padTo(s, sw, l.Kind, width))
 			}
 		}
 	}
 	return r
+}
+
+type hunkDeco struct {
+	tokens [][]chroma.Token
+	emph   [][]span
+}
+
+func (d hunkDeco) at(i int) ([]chroma.Token, []span) {
+	var toks []chroma.Token
+	var spans []span
+	if d.tokens != nil {
+		toks = d.tokens[i]
+	}
+	if d.emph != nil {
+		spans = d.emph[i]
+	}
+	return toks, spans
 }
 
 func (r renderer) fileHeader(f *diff.File) string {
@@ -134,10 +150,11 @@ func numWidth(f *diff.File) int {
 
 var signs = [3]string{diff.Context: "  ", diff.Addition: "+ ", diff.Deletion: "- "}
 
-func (r renderer) line(l diff.Line, w int, toks []chroma.Token, emph []span) string {
+// cell paints line numbers, sign and text, and returns the result with its
+// display width.
+func (r renderer) cell(l diff.Line, nums string, toks []chroma.Token, emph []span) (string, int) {
 	var b strings.Builder
 	k := l.Kind
-	nums := fmt.Sprintf("%*s %*s ", w, lineNum(l.OldNum), w, lineNum(l.NewNum))
 	paint(&b, r.th.num[k], nums)
 	paint(&b, r.th.sign[k], signs[k])
 
@@ -166,9 +183,16 @@ func (r renderer) line(l diff.Line, w int, toks []chroma.Token, emph []span) str
 			v = v[n:]
 		}
 	}
-	if gap := r.width - len(nums) - 2 - ansi.StringWidth(text); k != diff.Context && gap > 0 {
-		paint(&b, r.th.line[k], strings.Repeat(" ", gap))
+	return b.String(), len(nums) + len(signs[k]) + ansi.StringWidth(text)
+}
+
+func (r renderer) padTo(s string, w int, kind diff.LineKind, target int) string {
+	if w >= target {
+		return s
 	}
+	var b strings.Builder
+	b.WriteString(s)
+	paint(&b, r.th.line[kind], strings.Repeat(" ", target-w))
 	return b.String()
 }
 

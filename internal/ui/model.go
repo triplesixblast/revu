@@ -24,6 +24,14 @@ const (
 	focusTree
 )
 
+type layout int
+
+const (
+	layoutAuto layout = iota
+	layoutUnified
+	layoutSplit
+)
+
 type fileStats struct {
 	added, deleted int
 }
@@ -45,6 +53,7 @@ type Model struct {
 	treeWidth  int
 	width      int
 	dark       bool
+	layout     layout
 	focus      focus
 	vp         viewport.Model
 }
@@ -80,9 +89,62 @@ func New(files []*diff.File, title string) Model {
 }
 
 func (m *Model) render() {
-	r := renderUnified(m.files, m.tokens, m.emph, m.vp.Width(), newTheme(m.dark))
+	a, ok := m.anchor()
+	split := m.isSplit()
+	r := renderDiff(m.files, m.tokens, m.emph, m.vp.Width(), newTheme(m.dark), split)
 	m.starts, m.hunks = r.files, r.hunks
 	m.vp.SetContentLines(r.lines)
+	if split {
+		m.vp.SetXOffset(0)
+	}
+	if ok {
+		m.restore(a, len(r.lines))
+	}
+}
+
+func (m Model) isSplit() bool {
+	return m.layout == layoutSplit || m.layout == layoutAuto && m.vp.Width() >= autoSplitWidth
+}
+
+func (m Model) topFile() int {
+	if len(m.starts) == 0 {
+		return -1
+	}
+	y := m.vp.YOffset()
+	return max(sort.Search(len(m.starts), func(i int) bool { return m.starts[i] > y })-1, 0)
+}
+
+// Line indices change between layouts, but files and hunks do not, so the
+// scroll position is kept relative to the nearest file or hunk above it.
+type anchor struct {
+	file, hunk, delta int
+}
+
+func (m Model) anchor() (anchor, bool) {
+	file := m.topFile()
+	if file < 0 {
+		return anchor{}, false
+	}
+	y := m.vp.YOffset()
+	a := anchor{file: file, hunk: -1, delta: y - m.starts[file]}
+	if h := sort.Search(len(m.hunks), func(i int) bool { return m.hunks[i] > y }) - 1; h >= 0 && m.hunks[h] >= m.starts[file] {
+		a.hunk, a.delta = h, y-m.hunks[h]
+	}
+	return a, true
+}
+
+func (m *Model) restore(a anchor, total int) {
+	base, end := m.starts[a.file], total
+	if a.file+1 < len(m.starts) {
+		end = m.starts[a.file+1]
+	}
+	if a.hunk >= 0 {
+		base = m.hunks[a.hunk]
+		if a.hunk+1 < len(m.hunks) && m.hunks[a.hunk+1] < end {
+			end = m.hunks[a.hunk+1]
+		}
+	}
+	m.vp.SetYOffset(min(base+a.delta, end-1))
 }
 
 func Run(files []*diff.File, title string) error {
@@ -126,6 +188,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "[":
 			m.prevFile()
+			return m, nil
+		case "s":
+			if m.isSplit() {
+				m.layout = layoutUnified
+			} else {
+				m.layout = layoutSplit
+			}
+			m.render()
 			return m, nil
 		case "n":
 			m.jumpHunk(1)
@@ -227,12 +297,11 @@ func (m *Model) click(mouse tea.Mouse) {
 }
 
 func (m *Model) syncCursor() {
-	if len(m.starts) == 0 {
+	file := m.topFile()
+	if file < 0 {
 		return
 	}
-	y := m.vp.YOffset()
-	file := sort.Search(len(m.starts), func(i int) bool { return m.starts[i] > y }) - 1
-	m.cursor = m.entryOf[max(file, 0)]
+	m.cursor = m.entryOf[file]
 	m.scrollTree()
 }
 
@@ -285,7 +354,11 @@ func (m Model) statusBar() string {
 		hint = "tab files · q quit"
 	}
 	left := fmt.Sprintf(" %s · %d %s +%d -%d ", m.title, len(m.files), noun, m.added, m.deleted)
-	right := fmt.Sprintf(" %3.f%% · %s ", m.vp.ScrollPercent()*100, hint)
+	mode := "unified"
+	if m.isSplit() {
+		mode = "split"
+	}
+	right := fmt.Sprintf(" %s · %3.f%% · %s ", mode, m.vp.ScrollPercent()*100, hint)
 	gap := max(m.width-ansi.StringWidth(left)-ansi.StringWidth(right), 0)
 	return statusStyle.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, m.width, "…"))
 }
