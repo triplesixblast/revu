@@ -17,6 +17,7 @@ import (
 type theme struct {
 	addFg, delFg color.Color
 	lineBg       [3]color.Color
+	emphBg       [3]color.Color
 	file, hunk   lipgloss.Style
 	num          [3]string
 	sign         [3]string
@@ -25,9 +26,12 @@ type theme struct {
 	tokens       map[tokenKey]string
 }
 
+const plainToken chroma.TokenType = -1000
+
 type tokenKey struct {
 	kind diff.LineKind
 	tt   chroma.TokenType
+	emph bool
 }
 
 // Colors follow GitHub's Primer diff palette, with the dark variants
@@ -43,6 +47,10 @@ func newTheme(dark bool) theme {
 		addFg:  c("#1a7f37", "#3fb950"),
 		delFg:  c("#d1242f", "#f85149"),
 		lineBg: [3]color.Color{diff.Addition: addBg, diff.Deletion: delBg},
+		emphBg: [3]color.Color{
+			diff.Addition: c("#abf2bc", "#1a4a29"),
+			diff.Deletion: c("#ffcecb", "#6b2b2b"),
+		},
 		file:   lipgloss.NewStyle().Bold(true).Background(c("#f6f8fa", "#161b22")),
 		hunk:   lipgloss.NewStyle().Foreground(c("#59636e", "#9198a1")).Background(c("#ddf4ff", "#111d2e")),
 		syntax: styles.Get("github"),
@@ -67,24 +75,30 @@ func newTheme(dark bool) theme {
 	return t
 }
 
-func (t theme) tokenSGR(kind diff.LineKind, tt chroma.TokenType) string {
-	key := tokenKey{kind, tt}
+func (t theme) tokenSGR(kind diff.LineKind, tt chroma.TokenType, emph bool) string {
+	key := tokenKey{kind, tt, emph}
 	if s, ok := t.tokens[key]; ok {
 		return s
 	}
 	var s ansi.Style
-	if bg := t.lineBg[kind]; bg != nil {
+	bg := t.lineBg[kind]
+	if emph {
+		bg = t.emphBg[kind]
+	}
+	if bg != nil {
 		s = s.BackgroundColor(bg)
 	}
-	e := t.syntax.Get(tt)
-	if e.Colour.IsSet() {
-		s = s.ForegroundColor(lipgloss.Color(e.Colour.String()))
-	}
-	if e.Bold == chroma.Yes {
-		s = s.Bold()
-	}
-	if e.Italic == chroma.Yes {
-		s = s.Italic(true)
+	if tt != plainToken {
+		e := t.syntax.Get(tt)
+		if e.Colour.IsSet() {
+			s = s.ForegroundColor(lipgloss.Color(e.Colour.String()))
+		}
+		if e.Bold == chroma.Yes {
+			s = s.Bold()
+		}
+		if e.Italic == chroma.Yes {
+			s = s.Italic(true)
+		}
 	}
 	t.tokens[key] = sgr(s)
 	return t.tokens[key]

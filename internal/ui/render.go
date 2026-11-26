@@ -32,13 +32,17 @@ type renderer struct {
 	width int
 }
 
-func renderUnified(files []*diff.File, tokens []fileTokens, width int, th theme) rendered {
+func renderUnified(files []*diff.File, tokens []fileTokens, emph []fileSpans, width int, th theme) rendered {
 	rr := renderer{th: th, width: width}
 	r := rendered{files: make([]int, len(files))}
 	for i, f := range files {
 		var ft fileTokens
 		if tokens != nil {
 			ft = tokens[i]
+		}
+		var fe fileSpans
+		if emph != nil {
+			fe = emph[i]
 		}
 		if i > 0 {
 			r.lines = append(r.lines, "")
@@ -63,7 +67,11 @@ func renderUnified(files []*diff.File, tokens []fileTokens, width int, th theme)
 				if ft != nil {
 					toks = ft[j][k]
 				}
-				r.lines = append(r.lines, rr.line(l, w, toks))
+				var spans []span
+				if fe != nil {
+					spans = fe[j][k]
+				}
+				r.lines = append(r.lines, rr.line(l, w, toks, spans))
 			}
 		}
 	}
@@ -126,7 +134,7 @@ func numWidth(f *diff.File) int {
 
 var signs = [3]string{diff.Context: "  ", diff.Addition: "+ ", diff.Deletion: "- "}
 
-func (r renderer) line(l diff.Line, w int, toks []chroma.Token) string {
+func (r renderer) line(l diff.Line, w int, toks []chroma.Token, emph []span) string {
 	var b strings.Builder
 	k := l.Kind
 	nums := fmt.Sprintf("%*s %*s ", w, lineNum(l.OldNum), w, lineNum(l.NewNum))
@@ -135,10 +143,28 @@ func (r renderer) line(l diff.Line, w int, toks []chroma.Token) string {
 
 	text := lineText(l)
 	if toks == nil {
-		paint(&b, r.th.line[k], text)
+		toks = []chroma.Token{{Type: plainToken, Value: text}}
 	}
+	// Syntax tokens and emphasized spans overlap arbitrarily, so each token is
+	// cut at span boundaries and every piece is painted on its own.
+	pos, si := 0, 0
 	for _, t := range toks {
-		paint(&b, r.th.tokenSGR(k, t.Type), t.Value)
+		for v := t.Value; v != ""; {
+			for si < len(emph) && emph[si].end <= pos {
+				si++
+			}
+			inSpan := si < len(emph) && emph[si].start <= pos
+			n := len(v)
+			switch {
+			case inSpan:
+				n = min(n, emph[si].end-pos)
+			case si < len(emph):
+				n = min(n, emph[si].start-pos)
+			}
+			paint(&b, r.th.tokenSGR(k, t.Type, inSpan), v[:n])
+			pos += n
+			v = v[n:]
+		}
 	}
 	if gap := r.width - len(nums) - 2 - ansi.StringWidth(text); k != diff.Context && gap > 0 {
 		paint(&b, r.th.line[k], strings.Repeat(" ", gap))

@@ -32,6 +32,7 @@ type Model struct {
 	title      string
 	files      []*diff.File
 	tokens     []fileTokens
+	emph       []fileSpans
 	stats      []fileStats
 	added      int
 	deleted    int
@@ -58,7 +59,9 @@ func New(files []*diff.File, title string) Model {
 		dark:    true,
 		vp:      viewport.New(),
 	}
+	m.emph = make([]fileSpans, len(files))
 	for i, f := range files {
+		m.emph[i] = wordDiffFile(f)
 		a, d := f.Stats()
 		m.stats[i] = fileStats{a, d}
 		m.added += a
@@ -77,7 +80,7 @@ func New(files []*diff.File, title string) Model {
 }
 
 func (m *Model) render() {
-	r := renderUnified(m.files, m.tokens, m.vp.Width(), newTheme(m.dark))
+	r := renderUnified(m.files, m.tokens, m.emph, m.vp.Width(), newTheme(m.dark))
 	m.starts, m.hunks = r.files, r.hunks
 	m.vp.SetContentLines(r.lines)
 }
