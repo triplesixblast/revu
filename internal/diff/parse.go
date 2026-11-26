@@ -92,7 +92,9 @@ func (p *parser) header(line string) {
 	} else if v, ok := strings.CutPrefix(line, "copy to "); ok {
 		f.Status, f.NewPath = Copied, unquote(v)
 	} else if v, ok := strings.CutPrefix(line, "index "); ok {
-		if _, mode, ok := strings.Cut(v, " "); ok && f.OldMode == "" && f.NewMode == "" {
+		hashes, mode, hasMode := strings.Cut(v, " ")
+		f.Index = hashes
+		if hasMode && f.OldMode == "" && f.NewMode == "" {
 			f.OldMode, f.NewMode = mode, mode
 		}
 	} else if v, ok := strings.CutPrefix(line, "--- "); ok {

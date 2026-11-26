@@ -34,6 +34,14 @@ func (r *Repo) Root() string {
 	return r.root
 }
 
+func (r *Repo) GitDir(ctx context.Context) (string, error) {
+	out, err := run(ctx, r.dir, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 func (r *Repo) Diff(ctx context.Context, revs, paths []string) ([]*diff.File, error) {
 	var args []string
 	switch {

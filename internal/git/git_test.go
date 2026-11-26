@@ -226,3 +226,19 @@ func TestDiffErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestGitDir(t *testing.T) {
+	r := newTestRepo(t)
+	repo, err := Open(context.Background(), r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GitDir(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := filepath.EvalSymlinks(filepath.Join(r.dir, ".git"))
+	if got, _ = filepath.EvalSymlinks(got); got != want {
+		t.Errorf("GitDir() = %q, want %q", got, want)
+	}
+}

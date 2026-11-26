@@ -35,7 +35,7 @@ index 3b18e51..a9c2f4d 100644
 		t.Fatalf("got %d files, want 1", len(files))
 	}
 	f := files[0]
-	if f.Path() != "main.go" || f.Status != Modified || f.OldMode != "100644" || f.NewMode != "100644" {
+	if f.Path() != "main.go" || f.Status != Modified || f.OldMode != "100644" || f.NewMode != "100644" || f.Index != "3b18e51..a9c2f4d" {
 		t.Errorf("file = %+v", f)
 	}
 	if len(f.Hunks) != 2 {
@@ -92,7 +92,7 @@ index 0000000..ce01362
 @@ -0,0 +1 @@
 +hello
 `,
-			want:  File{OldPath: "new.txt", NewPath: "new.txt", Status: Added, NewMode: "100644"},
+			want:  File{OldPath: "new.txt", NewPath: "new.txt", Status: Added, NewMode: "100644", Index: "0000000..ce01362"},
 			hunks: 1,
 		},
 		{
@@ -101,7 +101,7 @@ index 0000000..ce01362
 new file mode 100644
 index 0000000..e69de29
 `,
-			want: File{OldPath: "empty", NewPath: "empty", Status: Added, NewMode: "100644"},
+			want: File{OldPath: "empty", NewPath: "empty", Status: Added, NewMode: "100644", Index: "0000000..e69de29"},
 		},
 		{
 			name: "deleted file",
@@ -113,7 +113,7 @@ index ce01362..0000000
 @@ -1 +0,0 @@
 -hello
 `,
-			want:  File{OldPath: "gone.txt", NewPath: "gone.txt", Status: Deleted, OldMode: "100644"},
+			want:  File{OldPath: "gone.txt", NewPath: "gone.txt", Status: Deleted, OldMode: "100644", Index: "ce01362..0000000"},
 			hunks: 1,
 		},
 		{
@@ -148,7 +148,7 @@ new mode 100755
 index 1111111..2222222 100644
 Binary files a/logo.png and b/logo.png differ
 `,
-			want: File{OldPath: "logo.png", NewPath: "logo.png", Status: Modified, OldMode: "100644", NewMode: "100644", Binary: true},
+			want: File{OldPath: "logo.png", NewPath: "logo.png", Status: Modified, OldMode: "100644", NewMode: "100644", Index: "1111111..2222222", Binary: true},
 		},
 	}
 	for _, tt := range tests {

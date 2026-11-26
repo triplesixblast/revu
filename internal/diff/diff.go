@@ -36,6 +36,7 @@ type Hunk struct {
 type File struct {
 	OldPath, NewPath string
 	OldMode, NewMode string
+	Index            string
 	Status           Status
 	Binary           bool
 	Hunks            []*Hunk
