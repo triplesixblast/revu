@@ -18,6 +18,13 @@ import (
 
 var version = "dev"
 
+type review struct {
+	files       []*diff.File
+	title       string
+	repo        *git.Repo
+	loadContext func(*diff.File) (diff.FileContent, error)
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
@@ -31,7 +38,7 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("revu", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprint(stderr, "Usage: revu [flags] [<commit> | <from>..<to> | <from> <to>] [-- <path>...]\n")
+		fmt.Fprint(stderr, "Usage: revu [flags] [<commit> | <from>..<to> | <from>...<to> | <from> <to>] [-- <path>...]\n")
 		fmt.Fprint(stderr, "       git diff | revu\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
@@ -51,48 +58,56 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	}
 
 	ctx := context.Background()
-	files, title, repo, err := load(ctx, fs.Args(), paths, stdin)
+	input, err := load(ctx, fs.Args(), paths, stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "revu: %v\n", err)
 		return 1
 	}
-	if len(files) == 0 {
+	if len(input.files) == 0 {
 		fmt.Fprintln(stdout, "No changes.")
 		return 0
 	}
-	store, err := openStore(ctx, repo)
+	store, err := openStore(ctx, input.repo)
 	if err != nil {
 		fmt.Fprintf(stderr, "revu: viewed marks will not be saved: %v\n", err)
 	}
-	loader := func(f *diff.File) (diff.FileContent, error) {
-		if repo == nil {
-			return diff.FileContent{}, fmt.Errorf("not in a git repository")
-		}
-		return repo.FileContent(ctx, fs.Args(), f)
-	}
-	if err := ui.RunWithContext(files, title, store, loader); err != nil {
+	if err := ui.RunWithContext(input.files, input.title, store, input.loadContext); err != nil {
 		fmt.Fprintf(stderr, "revu: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func load(ctx context.Context, revs, paths []string, stdin *os.File) ([]*diff.File, string, *git.Repo, error) {
+func load(ctx context.Context, revs, paths []string, stdin *os.File) (review, error) {
 	if len(revs) == 0 && len(paths) == 0 && isRedirected(stdin) {
 		files, err := diff.Parse(stdin)
 		repo, _ := git.Open(ctx, ".")
-		return files, "stdin", repo, err
+		return review{files: files, title: "stdin", repo: repo}, err
 	}
 	repo, err := git.Open(ctx, ".")
 	if err != nil {
-		return nil, "", nil, err
+		return review{}, err
 	}
-	files, err := repo.Diff(ctx, revs, paths)
+	comparison, err := repo.Compare(ctx, revs)
+	if err != nil {
+		return review{}, err
+	}
+	files, err := comparison.Diff(ctx, paths)
+	if err != nil {
+		return review{}, err
+	}
 	title := "working tree"
 	if len(revs) > 0 {
 		title = strings.Join(revs, " ")
 	}
-	return files, title, repo, err
+	return review{
+		files: files,
+		title: title,
+		repo:  repo,
+		loadContext: func(f *diff.File) (diff.FileContent, error) {
+			return comparison.FileContent(ctx, f)
+		},
+	}, nil
 }
 
 func openStore(ctx context.Context, repo *git.Repo) (*viewed.Store, error) {

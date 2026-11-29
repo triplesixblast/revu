@@ -24,6 +24,11 @@ type Repo struct {
 	root string
 }
 
+type Comparison struct {
+	repo     *Repo
+	old, new string
+}
+
 // Show returns a file as it exists at rev. A nil slice means the path does not
 // exist there (which is useful for added and deleted files).
 func (r *Repo) Show(ctx context.Context, rev, path string) ([]string, error) {
@@ -43,50 +48,34 @@ func (r *Repo) Show(ctx context.Context, rev, path string) ([]string, error) {
 	return strings.Split(text, "\n"), nil
 }
 
-// FileContent loads the two versions represented by revs. For a working-tree
-// review the new side comes from disk; committed comparisons use git show.
-func (r *Repo) FileContent(ctx context.Context, revs []string, f *diff.File) (diff.FileContent, error) {
-	var oldRev, newRev string
-	switch {
-	case len(revs) == 0:
-		var err error
-		oldRev, err = r.base(ctx)
+func (c Comparison) FileContent(ctx context.Context, f *diff.File) (diff.FileContent, error) {
+	var content diff.FileContent
+	var err error
+	if f.Status != diff.Added {
+		content.Old, err = c.repo.Show(ctx, c.old, f.OldPath)
 		if err != nil {
 			return diff.FileContent{}, err
 		}
-	case len(revs) == 1 && !strings.Contains(revs[0], ".."):
-		oldRev, newRev = revs[0]+"^", revs[0]
-	case len(revs) == 1:
-		oldRev, newRev, _ = strings.Cut(revs[0], "..")
-	case len(revs) == 2:
-		oldRev, newRev = revs[0], revs[1]
-	default:
-		return diff.FileContent{}, fmt.Errorf("unsupported revision range")
-	}
-
-	old, err := r.Show(ctx, oldRev, f.OldPath)
-	if err != nil {
-		return diff.FileContent{}, err
-	}
-	if newRev != "" {
-		new, err := r.Show(ctx, newRev, f.NewPath)
-		return diff.FileContent{Old: old, New: new}, err
 	}
 	if f.Status == diff.Deleted {
-		return diff.FileContent{Old: old}, nil
+		return content, nil
 	}
-	b, err := os.ReadFile(filepath.Join(r.root, f.NewPath))
+	if c.new != "" {
+		content.New, err = c.repo.Show(ctx, c.new, f.NewPath)
+		return content, err
+	}
+	b, err := os.ReadFile(filepath.Join(c.repo.root, f.NewPath))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return diff.FileContent{Old: old}, nil
+			return content, nil
 		}
 		return diff.FileContent{}, err
 	}
-	new := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-	if len(new) == 1 && new[0] == "" {
-		new = []string{}
+	content.New = strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(content.New) == 1 && content.New[0] == "" {
+		content.New = []string{}
 	}
-	return diff.FileContent{Old: old, New: new}, nil
+	return content, nil
 }
 
 func Open(ctx context.Context, dir string) (*Repo, error) {
@@ -109,46 +98,102 @@ func (r *Repo) GitDir(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func (r *Repo) Diff(ctx context.Context, revs, paths []string) ([]*diff.File, error) {
-	var args []string
-	switch {
-	case len(revs) == 0:
-		base, err := r.base(ctx)
+func (r *Repo) Compare(ctx context.Context, revs []string) (Comparison, error) {
+	c := Comparison{repo: r}
+	var err error
+	switch len(revs) {
+	case 0:
+		c.old, err = r.resolve(ctx, "HEAD^{tree}")
 		if err != nil {
-			return nil, err
+			c.old, err = r.emptyTree(ctx)
 		}
-		args = diffArgs("diff", nil, []string{base})
-	case len(revs) == 1 && !strings.Contains(revs[0], ".."):
-		args = diffArgs("show", []string{"--format=", "--diff-merges=first-parent"}, revs)
+		return c, err
+	case 1:
+		if left, right, ok := strings.Cut(revs[0], "..."); ok {
+			return r.compareRange(ctx, left, right, true)
+		}
+		if left, right, ok := strings.Cut(revs[0], ".."); ok {
+			return r.compareRange(ctx, left, right, false)
+		}
+		c.new, err = r.resolve(ctx, revs[0]+"^{commit}")
+		if err != nil {
+			return c, err
+		}
+		out, err := run(ctx, r.dir, "rev-list", "--parents", "-n", "1", c.new)
+		if err != nil {
+			return c, err
+		}
+		if commitAndParents := strings.Fields(string(out)); len(commitAndParents) > 1 {
+			c.old = commitAndParents[1]
+			return c, nil
+		}
+		c.old, err = r.emptyTree(ctx)
+		return c, err
+	case 2:
+		return r.compareRange(ctx, revs[0], revs[1], false)
 	default:
-		args = diffArgs("diff", nil, revs)
+		return c, fmt.Errorf("expected a commit or two revisions")
+	}
+}
+
+func (r *Repo) compareRange(ctx context.Context, left, right string, mergeBase bool) (Comparison, error) {
+	c := Comparison{repo: r}
+	if left == "" {
+		left = "HEAD"
+	}
+	if right == "" {
+		right = "HEAD"
+	}
+	var suffix string
+	if mergeBase {
+		suffix = "^{commit}"
+	}
+	var err error
+	c.old, err = r.resolve(ctx, left+suffix)
+	if err != nil {
+		return c, err
+	}
+	c.new, err = r.resolve(ctx, right+suffix)
+	if err != nil || !mergeBase {
+		return c, err
+	}
+	out, err := run(ctx, r.dir, "merge-base", c.old, c.new)
+	if err != nil {
+		return c, fmt.Errorf("could not find merge base for %s...%s: %w", left, right, err)
+	}
+	c.old = strings.TrimSpace(string(out))
+	return c, nil
+}
+
+func (r *Repo) resolve(ctx context.Context, rev string) (string, error) {
+	out, err := run(ctx, r.dir, "rev-parse", "--verify", "--end-of-options", rev)
+	if err != nil {
+		return "", fmt.Errorf("resolve %q: %w", rev, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func (c Comparison) Diff(ctx context.Context, paths []string) ([]*diff.File, error) {
+	args := append([]string{"diff"}, formatFlags...)
+	args = append(args, "--end-of-options", c.old)
+	if c.new != "" {
+		args = append(args, c.new)
 	}
 	args = append(append(args, "--"), paths...)
 
-	out, err := run(ctx, r.dir, args...)
+	out, err := run(ctx, c.repo.dir, args...)
 	if err != nil {
 		return nil, err
 	}
 	return diff.Parse(bytes.NewReader(out))
 }
 
-// An unborn branch has no HEAD, so compare against the empty tree instead.
-func (r *Repo) base(ctx context.Context) (string, error) {
-	if _, err := run(ctx, r.dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
-		return "HEAD", nil
-	}
+func (r *Repo) emptyTree(ctx context.Context) (string, error) {
 	out, err := run(ctx, r.dir, "hash-object", "-t", "tree", "--stdin")
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
-}
-
-func diffArgs(cmd string, opts, revs []string) []string {
-	args := append([]string{cmd}, formatFlags...)
-	args = append(args, opts...)
-	args = append(args, "--end-of-options")
-	return append(args, revs...)
 }
 
 func run(ctx context.Context, dir string, args ...string) ([]byte, error) {

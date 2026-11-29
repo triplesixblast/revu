@@ -66,7 +66,12 @@ func (r *testRepo) diff(subdir string, revs, paths []string) ([]*diff.File, erro
 	if err != nil {
 		r.t.Fatalf("Open: %v", err)
 	}
-	return repo.Diff(context.Background(), revs, paths)
+	ctx := context.Background()
+	comparison, err := repo.Compare(ctx, revs)
+	if err != nil {
+		return nil, err
+	}
+	return comparison.Diff(ctx, paths)
 }
 
 func (r *testRepo) assertDiff(subdir string, revs, paths []string, want ...string) {
@@ -252,15 +257,103 @@ func TestFileContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := repo.Diff(context.Background(), nil, nil)
+	ctx := context.Background()
+	comparison, err := repo.Compare(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := repo.FileContent(context.Background(), nil, files[0])
+	files, err := comparison.Diff(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := comparison.FileContent(ctx, files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got.Old, []string{"one", "two"}) || !reflect.DeepEqual(got.New, []string{"one", "changed"}) {
 		t.Errorf("FileContent = %#v", got)
+	}
+}
+
+func TestFileContentForRootCommit(t *testing.T) {
+	r := newTestRepo(t)
+	r.write("a.txt", "original\n")
+	r.commit("root")
+	r.write("a.txt", "working tree\n")
+
+	ctx := context.Background()
+	repo, err := Open(ctx, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comparison, err := repo.Compare(ctx, []string{"HEAD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := comparison.Diff(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Status != diff.Added {
+		t.Fatalf("expected one added file, got %v", files)
+	}
+	got, err := comparison.FileContent(ctx, files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Old != nil || !reflect.DeepEqual(got.New, []string{"original"}) {
+		t.Errorf("FileContent = %#v", got)
+	}
+}
+
+func TestExpandContextForThreeDotRange(t *testing.T) {
+	r := newTestRepo(t)
+	var lines []string
+	for i := 1; i <= 12; i++ {
+		lines = append(lines, fmt.Sprintf("line %d", i))
+	}
+	write := func() { r.write("a.txt", strings.Join(lines, "\n")+"\n") }
+	write()
+	r.commit("base")
+
+	r.git("branch", "feature")
+	lines[0] = "main change outside the hunk"
+	write()
+	r.commit("main")
+	r.git("checkout", "-q", "feature")
+	lines[0] = "line 1"
+	lines[6] = "feature change"
+	write()
+	r.commit("feature")
+
+	ctx := context.Background()
+	repo, err := Open(ctx, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comparison, err := repo.Compare(ctx, []string{"main...feature"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := comparison.Diff(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || len(files[0].Hunks) != 1 {
+		t.Fatalf("expected only the feature hunk, got %v", files)
+	}
+	lines[0] = "feature changed after the patch was loaded"
+	write()
+	r.commit("advance feature")
+
+	content, err := comparison.FileContent(ctx, files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := files[0].Expand(0, true, 3, content); err != nil || got != 3 {
+		t.Fatalf("Expand = %d, %v; want 3 added context lines", got, err)
+	}
+	if got := files[0].Hunks[0].Lines[0]; got.Content != "line 1" || got.OldNum != 1 || got.NewNum != 1 {
+		t.Errorf("first expanded line = %#v", got)
 	}
 }
