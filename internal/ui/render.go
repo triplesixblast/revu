@@ -22,10 +22,11 @@ var (
 )
 
 type rendered struct {
-	lines []string
-	files []int
-	hunks []int
-	refs  []hunkRef
+	lines                 []string
+	files                 []int
+	hunks                 []int
+	refs                  []hunkRef
+	matchRow, matchColumn int
 }
 
 type hunkRef struct{ file, hunk int }
@@ -43,12 +44,13 @@ type renderInput struct {
 	width  int
 	split  bool
 	th     theme
+	match  searchMatch
 }
 
 func renderDiff(in renderInput) rendered {
 	files, tokens, emph, width, th, split := in.files, in.tokens, in.emph, in.width, in.th, in.split
 	rr := renderer{th: th, width: width}
-	r := rendered{files: make([]int, len(files))}
+	r := rendered{files: make([]int, len(files)), matchRow: -1}
 	for i, f := range files {
 		if i > 0 {
 			r.lines = append(r.lines, "")
@@ -58,7 +60,7 @@ func renderDiff(in renderInput) rendered {
 		r.lines = append(r.lines, rr.fileHeader(f, collapsed))
 		// A collapsed file keeps one stop per hunk at its header so hunk
 		// indices stay the same whether files are collapsed or not.
-		if collapsed {
+		if collapsed && (in.match.end == 0 || in.match.file != i) {
 			for j := range f.Hunks {
 				r.hunks = append(r.hunks, r.files[i])
 				r.refs = append(r.refs, hunkRef{i, j})
@@ -81,6 +83,7 @@ func renderDiff(in renderInput) rendered {
 			r.lines = append(r.lines, th.hunk.Render(pad(hunkHeader(h), width)))
 
 			d := hunkDeco{}
+			matchLine := in.match.lineIndex(i, j, h)
 			if tokens != nil && tokens[i] != nil {
 				d.tokens = tokens[i][j]
 			}
@@ -88,13 +91,24 @@ func renderDiff(in renderInput) rendered {
 				d.emph = emph[i][j]
 			}
 			if split {
-				r.lines = append(r.lines, rr.splitHunk(h, w, d)...)
+				for _, row := range splitRows(h.Lines) {
+					if matchLine >= 0 && (row.left == matchLine || row.right == matchLine) {
+						r.matchRow = len(r.lines)
+					}
+					r.lines = append(r.lines, rr.splitRow(h, row, w, d, matchLine, in.match.span))
+				}
 				continue
 			}
 			for k, l := range h.Lines {
 				nums := fmt.Sprintf("%*s %*s ", w, lineNum(l.OldNum), w, lineNum(l.NewNum))
 				toks, spans := d.at(k)
-				s, sw := rr.cell(l, nums, toks, spans)
+				var match span
+				if k == matchLine {
+					match = in.match.span
+					r.matchRow = len(r.lines)
+					r.matchColumn = len(nums) + len(signs[l.Kind]) + ansi.StringWidth(lineText(l)[:match.start])
+				}
+				s, sw := rr.cell(l, nums, toks, spans, match)
 				r.lines = append(r.lines, rr.padTo(s, sw, l.Kind, width))
 			}
 		}
@@ -185,7 +199,7 @@ var signs = [3]string{diff.Context: "  ", diff.Addition: "+ ", diff.Deletion: "-
 
 // cell paints line numbers, sign and text, and returns the result with its
 // display width.
-func (r renderer) cell(l diff.Line, nums string, toks []chroma.Token, emph []span) (string, int) {
+func (r renderer) cell(l diff.Line, nums string, toks []chroma.Token, emph []span, match span) (string, int) {
 	var b strings.Builder
 	k := l.Kind
 	paint(&b, r.th.num[k], nums)
@@ -211,7 +225,15 @@ func (r renderer) cell(l diff.Line, nums string, toks []chroma.Token, emph []spa
 			case si < len(emph):
 				n = min(n, emph[si].start-pos)
 			}
-			paint(&b, r.th.tokenSGR(k, t.Type, inSpan), v[:n])
+			style := r.th.tokenSGR(k, t.Type, inSpan)
+			switch {
+			case pos < match.start:
+				n = min(n, match.start-pos)
+			case pos < match.end:
+				n = min(n, match.end-pos)
+				style += "\x1b[7m"
+			}
+			paint(&b, style, v[:n])
 			pos += n
 			v = v[n:]
 		}

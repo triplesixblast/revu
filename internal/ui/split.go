@@ -46,19 +46,22 @@ func splitRows(lines []diff.Line) []splitRow {
 	return rows
 }
 
-func (r renderer) splitHunk(h *diff.Hunk, w int, d hunkDeco) []string {
+func (r renderer) splitRow(h *diff.Hunk, row splitRow, w int, d hunkDeco, matchLine int, match span) string {
 	leftWidth := (r.width - 1) / 2
 	rightWidth := r.width - 1 - leftWidth
-	var out []string
-	for _, row := range splitRows(h.Lines) {
-		left := r.side(h, row.left, w, d, leftWidth, true)
-		right := r.side(h, row.right, w, d, rightWidth, false)
-		out = append(out, left+separator+right)
+	var leftMatch, rightMatch span
+	if matchLine == row.left {
+		leftMatch = match
 	}
-	return out
+	if matchLine == row.right {
+		rightMatch = match
+	}
+	left := r.side(h, row.left, w, d, leftWidth, true, leftMatch)
+	right := r.side(h, row.right, w, d, rightWidth, false, rightMatch)
+	return left + separator + right
 }
 
-func (r renderer) side(h *diff.Hunk, i, w int, d hunkDeco, width int, old bool) string {
+func (r renderer) side(h *diff.Hunk, i, w int, d hunkDeco, width int, old bool, match span) string {
 	width = max(width, 0)
 	if i < 0 {
 		return strings.Repeat(" ", width)
@@ -69,8 +72,16 @@ func (r renderer) side(h *diff.Hunk, i, w int, d hunkDeco, width int, old bool) 
 		num = l.OldNum
 	}
 	toks, spans := d.at(i)
-	s, sw := r.cell(l, fmt.Sprintf("%*s ", w, lineNum(num)), toks, spans)
+	nums := fmt.Sprintf("%*s ", w, lineNum(num))
+	s, sw := r.cell(l, nums, toks, spans, match)
 	if sw > width {
+		if match.end > 0 && width > 2 {
+			column := len(nums) + len(signs[l.Kind]) + ansi.StringWidth(lineText(l)[:match.start])
+			if column >= width-1 {
+				start := column - width/3
+				s = "…" + ansi.Cut(s, start, sw)
+			}
+		}
 		return ansi.Truncate(s, width, "…") + ansi.ResetStyle
 	}
 	return r.padTo(s, sw, l.Kind, width)

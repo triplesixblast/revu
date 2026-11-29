@@ -79,7 +79,7 @@ func TestEmphasisRendering(t *testing.T) {
 	painted := regexp.MustCompile(darkAddEmph + `[;0-9]*m([^\x1b]*)`)
 	r := renderer{th: newTheme(true), width: 40}
 	for name, toks := range map[string][]chroma.Token{"plain": nil, "highlighted": highlighted} {
-		out, _ := r.cell(l, "  1 ", toks, emph)
+		out, _ := r.cell(l, "  1 ", toks, emph, span{})
 		if got := ansi.Strip(out); got[:22] != "  1 + x := compute(a, " {
 			t.Errorf("%s: text changed: %q", name, got)
 		}

@@ -165,6 +165,6 @@ func TestStatusBarFitsWidth(t *testing.T) {
 }
 
 func cellText(r renderer, l diff.Line) string {
-	s, _ := r.cell(l, "1 1 ", nil, nil)
+	s, _ := r.cell(l, "1 1 ", nil, nil, span{})
 	return s
 }

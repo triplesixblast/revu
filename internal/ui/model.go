@@ -77,6 +77,7 @@ type Model struct {
 	focus      focus
 	vp         viewport.Model
 	context    contextLoader
+	search     searchState
 }
 
 func New(files []*diff.File, title string, store *viewed.Store) Model {
@@ -105,6 +106,7 @@ func newModel(files []*diff.File, title string, store *viewed.Store, loader cont
 		dark:    true,
 		vp:      viewport.New(),
 		context: loader,
+		search:  searchState{row: -1},
 	}
 	for i, f := range files {
 		m.keys[i] = viewed.Key(f)
@@ -129,6 +131,8 @@ func newModel(files []*diff.File, title string, store *viewed.Store, loader cont
 
 func (m *Model) render() {
 	a, ok := m.anchor()
+	y := m.vp.YOffset()
+	matchVisible := m.search.row >= y && m.search.row < y+m.vp.Height()
 	split := m.isSplit()
 	r := renderDiff(renderInput{
 		files:  m.files,
@@ -138,14 +142,19 @@ func (m *Model) render() {
 		width:  m.vp.Width(),
 		split:  split,
 		th:     newTheme(m.dark),
+		match:  m.search.current(),
 	})
 	m.starts, m.hunks, m.hunkRefs = r.files, r.hunks, r.refs
+	m.search.row, m.search.col = r.matchRow, r.matchColumn
 	m.vp.SetContentLines(r.lines)
 	if split {
 		m.vp.SetXOffset(0)
 	}
 	if ok {
 		m.restore(a, len(r.lines))
+	}
+	if matchVisible && m.search.row >= 0 {
+		m.revealMatch()
 	}
 }
 
@@ -243,12 +252,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.MouseClickMsg:
-		m.click(msg.Mouse())
+		if m.search.mode == searchClosed {
+			m.click(msg.Mouse())
+		}
 		return m, nil
 	case tea.KeyPressMsg:
 		m.flash = ""
+		if m.search.mode != searchClosed {
+			cmd := m.searchKey(msg)
+			return m, cmd
+		}
 		switch msg.String() {
-		case "q", "esc", "ctrl+c":
+		case "/":
+			cmd := m.openSearch(searchDiff)
+			return m, cmd
+		case "ctrl+p":
+			cmd := m.openSearch(searchFiles)
+			return m, cmd
+		case "f":
+			m.stepSearch(1)
+			return m, nil
+		case "F":
+			m.stepSearch(-1)
+			return m, nil
+		case "esc":
+			if m.search.query != "" {
+				m.clearSearch()
+				return m, nil
+			}
+			return m, tea.Quit
+		case "q", "ctrl+c":
 			return m, tea.Quit
 		case "v":
 			m.toggleViewed()
@@ -307,6 +340,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.syncCursor()
 			return m, nil
 		}
+	}
+	if m.search.mode != searchClosed {
+		cmd := m.updateSearch(msg)
+		return m, cmd
 	}
 	var cmd tea.Cmd
 	m.vp, cmd = m.vp.Update(msg)
@@ -456,14 +493,22 @@ func (m *Model) resize(width, height int) {
 	}
 	m.vp.SetWidth(diffWidth)
 	m.vp.SetHeight(max(height-1, 0))
+	if m.search.mode != searchClosed {
+		m.sizeSearchInput()
+	}
 	m.render()
 	m.scrollTree()
 }
 
 func (m Model) View() tea.View {
-	body := m.vp.View()
-	if m.treeWidth > 0 {
-		body = lipgloss.JoinHorizontal(lipgloss.Top, m.treeView(), body)
+	var body string
+	if m.search.mode == searchFiles {
+		body = m.fileSearchView()
+	} else {
+		body = m.vp.View()
+		if m.treeWidth > 0 {
+			body = lipgloss.JoinHorizontal(lipgloss.Top, m.treeView(), body)
+		}
 	}
 	v := tea.NewView(body + "\n" + m.statusBar())
 	v.AltScreen = true
@@ -472,10 +517,10 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) statusBar() string {
-	hint := "q quit"
-	if m.treeWidth > 0 {
-		hint = "tab files · q quit"
+	if status := m.search.status(); status != "" && m.flash == "" {
+		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
 	}
+	hint := "/ search · Ctrl+P files · q quit"
 	seen := 0
 	for _, v := range m.viewed {
 		if v {
