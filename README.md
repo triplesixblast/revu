@@ -6,8 +6,24 @@ Review local Git diffs in your terminal.
 
 ## Install
 
+From a checkout of this repository, run the installer.
+
 ```sh
-go install github.com/triplesixblast/revu@latest
+./install.sh
+```
+
+The script uses a Go installation that meets `go.mod`. If needed, it downloads
+and verifies Go on Linux and macOS (x86-64 and ARM64) with `curl`, `tar`, and
+`sha256sum` or `shasum`. The downloaded toolchain is cached under
+`${XDG_CACHE_HOME:-$HOME/.cache}/revu/toolchains`. Installation runs as the
+current user.
+
+The script builds the current checkout into `~/.local/bin/revu`. Run it again
+after updating the checkout to reinstall. Set `REVU_INSTALL_DIR` to choose a
+different destination. If needed, add the default directory to your `PATH`.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 ## Usage
