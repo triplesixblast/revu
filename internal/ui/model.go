@@ -77,6 +77,7 @@ type Model struct {
 	layout     layout
 	focus      focus
 	vp         viewport.Model
+	help       *viewport.Model
 	context    contextLoader
 	search     searchState
 	noteEditor noteEditor
@@ -264,12 +265,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, highlightCmd(m.files)
 		}
 		return m, nil
+	}
+	if m.help != nil {
+		cmd := m.updateHelp(msg)
+		return m, cmd
+	}
+	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
 		if m.search.mode == searchClosed && !m.noteEditor.active() && len(m.noteList) == 0 {
 			m.click(msg.Mouse())
 		}
 		return m, nil
 	case tea.KeyPressMsg:
+		if msg.String() == "?" && m.search.mode == searchClosed && !m.noteEditor.editing {
+			m.openHelp()
+			return m, nil
+		}
 		m.flash = ""
 		if len(m.noteList) > 0 {
 			cmd := m.noteListKey(msg.String())
@@ -599,6 +610,11 @@ func (m *Model) resize(width, height int) {
 	}
 	m.vp.SetWidth(diffWidth)
 	m.vp.SetHeight(max(height-1, 0))
+	if m.help != nil {
+		m.help.SetWidth(width)
+		m.help.SetHeight(m.vp.Height())
+		m.help.SetYOffset(m.help.YOffset())
+	}
 	if m.search.mode != searchClosed {
 		m.sizeSearchInput()
 	}
@@ -611,7 +627,9 @@ func (m *Model) resize(width, height int) {
 
 func (m Model) View() tea.View {
 	var body string
-	if len(m.noteList) > 0 {
+	if m.help != nil {
+		body = m.help.View()
+	} else if len(m.noteList) > 0 {
 		body = m.noteListView()
 	} else if m.noteEditor.active() {
 		body = m.noteEditorView()
@@ -630,6 +648,9 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) statusBar() string {
+	if m.help != nil {
+		return statusStyle.Render(ansi.Truncate(" ? / Esc close · ↑/↓ scroll · PgUp/PgDn page ", m.width, "…"))
+	}
 	if n := len(m.noteList); n > 0 {
 		status := fmt.Sprintf(" %d/%d · ↑/↓ select · Enter jump · Esc close ", m.noteCursor+1, n)
 		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
@@ -640,7 +661,7 @@ func (m Model) statusBar() string {
 	if status := m.search.status(); status != "" && m.flash == "" {
 		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
 	}
-	hint := "/ search · c note · C list · y hunk · Y copy notes · Ctrl+P files · q quit"
+	hint := "? help · / search · c note · C list · y hunk · Y copy notes · Ctrl+P files · q quit"
 	seen := 0
 	for _, v := range m.viewed {
 		if v {

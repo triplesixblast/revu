@@ -18,6 +18,9 @@ revu HEAD~3          # a single commit
 revu main..feature   # a range
 ```
 
+Press `?` to open keyboard shortcuts. Scroll with the arrow keys or `Page Up`
+and `Page Down`, then press `?` or `Esc` to return to the diff.
+
 ### Search
 
 - `/` searches added and deleted lines. Press Enter to jump to the first match,
