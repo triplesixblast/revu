@@ -50,20 +50,20 @@ diff --git a/logo.png b/logo.png
 Binary files a/logo.png and b/logo.png differ
 `)
 	want := []string{
-		"main.go  +1 -1",
-		"@@ -8,3 +8,3 @@ func main() {",
+		"▎ main.go  +1 -1",
+		"  @@ -8,3 +8,3 @@ func main() {",
 		" 8  8   a",
 		" 9    - b",
 		"    9 + B",
 		"10 10   c",
 		"",
-		"run.sh  +0 -0",
+		"▎ run.sh  +0 -0",
 		"File mode changed 100644 → 100755",
 		"",
-		"old.txt → new.txt  +0 -0",
+		"▎ old.txt → new.txt  +0 -0",
 		"File renamed without changes",
 		"",
-		"logo.png  +0 -0",
+		"▎ logo.png  +0 -0",
 		"Binary file not shown",
 	}
 	r := renderDiff(renderInput{files: files, width: 0, th: newTheme(true)})
@@ -123,6 +123,15 @@ func TestChangedLinesFillWidth(t *testing.T) {
 			t.Errorf("line %d %q: width %d", i, ansi.Strip(l), w)
 		}
 	}
+	for _, gutter := range []struct {
+		row        int
+		tint, code string
+	}{{3, "48;2;59;43;34", "old"}, {4, "48;2;25;57;50", "new"}} {
+		line := r.lines[gutter.row]
+		if !strings.Contains(line, gutter.tint) || !strings.Contains(line, ansi.ResetStyle+gutter.code) {
+			t.Errorf("line %d: expected a tinted gutter and unshaded plain code", gutter.row)
+		}
+	}
 }
 
 func TestBackgroundColorSwitchesTheme(t *testing.T) {
@@ -130,12 +139,13 @@ func TestBackgroundColorSwitchesTheme(t *testing.T) {
 	if m.Init() == nil {
 		t.Fatal("Init must request the terminal background color")
 	}
-	const lightAddBg = "48;2;230;255;236"
-	if strings.Contains(m.vp.GetContent(), lightAddBg) {
+	const darkAdd = "38;2;109;222;201"
+	const lightAdd = "38;2;8;106;96"
+	if !strings.Contains(m.vp.GetContent(), darkAdd) {
 		t.Fatal("dark theme expected before the terminal replies")
 	}
 	next, _ := m.Update(tea.BackgroundColorMsg{Color: color.White})
-	if !strings.Contains(next.(Model).vp.GetContent(), lightAddBg) {
+	if content := next.(Model).vp.GetContent(); !strings.Contains(content, lightAdd) || strings.Contains(content, darkAdd) {
 		t.Error("light background did not switch to the light theme")
 	}
 }

@@ -184,7 +184,7 @@ func (m Model) noteEditorView() string {
 		row := fmt.Sprintf(" %s %5s %5s %s%s", mark, lineNum(line.OldNum), lineNum(line.NewNum), signs[line.Kind], lineText(line))
 		row = ansi.Truncate(row, m.width, "…")
 		if index == e.cursor {
-			row = cursorStyle.Render(fit(row, m.width))
+			row = m.theme.selection.Render(fit(row, m.width))
 		}
 		rows[i] = row
 	}

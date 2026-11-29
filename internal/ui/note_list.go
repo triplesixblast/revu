@@ -63,7 +63,7 @@ func (m Model) noteListView() string {
 		row := fmt.Sprintf(" %s · %s · %s", path, note.location(), sanitize(m.notes[note]))
 		row = ansi.Truncate(row, m.width, "…")
 		if first+i == m.noteCursor {
-			row = cursorStyle.Render(fit(row, m.width))
+			row = m.theme.selection.Render(fit(row, m.width))
 		}
 		rows[i] = row
 	}

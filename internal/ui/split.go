@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -15,8 +14,8 @@ type splitRow struct {
 	left, right int
 }
 
-// Context lines sit on both sides; a run of deletions and the additions that
-// follow it are laid side by side, the shorter run padded with empty cells.
+// A shared index spans the full row. Deletions and additions are paired in
+// order, with empty cells padding the shorter side.
 func splitRows(lines []diff.Line) []splitRow {
 	var rows []splitRow
 	for i := 0; i < len(lines); {
@@ -47,32 +46,31 @@ func splitRows(lines []diff.Line) []splitRow {
 }
 
 func (r renderer) splitRow(h *diff.Hunk, row splitRow, w int, d hunkDeco, matchLine, noteIndex int, match span) string {
-	leftWidth := (r.width - 1) / 2
-	rightWidth := r.width - 1 - leftWidth
 	var leftMatch, rightMatch span
 	if matchLine == row.left {
 		leftMatch = match
 	}
+	if row.left == row.right {
+		return r.splitCell(h, row.left, w, r.width, d, noteIndex == row.left, leftMatch)
+	}
 	if matchLine == row.right {
 		rightMatch = match
 	}
-	left := r.side(h, row.left, w, d, leftWidth, true, noteIndex == row.left, leftMatch)
-	right := r.side(h, row.right, w, d, rightWidth, false, noteIndex == row.right, rightMatch)
-	return left + separator + right
+	leftWidth := (r.width - 1) / 2
+	rightWidth := r.width - 1 - leftWidth
+	left := r.splitCell(h, row.left, w, leftWidth, d, noteIndex == row.left, leftMatch)
+	right := r.splitCell(h, row.right, w, rightWidth, d, noteIndex == row.right, rightMatch)
+	return left + r.th.separator + right
 }
 
-func (r renderer) side(h *diff.Hunk, i, w int, d hunkDeco, width int, old, noteSelected bool, match span) string {
+func (r renderer) splitCell(h *diff.Hunk, i, w, width int, d hunkDeco, noteSelected bool, match span) string {
 	width = max(width, 0)
 	if i < 0 {
 		return strings.Repeat(" ", width)
 	}
 	l := h.Lines[i]
-	num := l.NewNum
-	if old {
-		num = l.OldNum
-	}
 	toks, spans := d.at(i)
-	nums := fmt.Sprintf("%*s%s", w, lineNum(num), noteMarker(noteSelected))
+	nums := lineNumbers(l, w, noteSelected)
 	s, sw := r.cell(l, nums, toks, spans, match)
 	if sw > width {
 		if match.end > 0 && width > 2 {
@@ -84,5 +82,5 @@ func (r renderer) side(h *diff.Hunk, i, w int, d hunkDeco, width int, old, noteS
 		}
 		return ansi.Truncate(s, width, "…") + ansi.ResetStyle
 	}
-	return r.padTo(s, sw, l.Kind, width)
+	return padTo(s, sw, width)
 }

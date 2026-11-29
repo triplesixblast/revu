@@ -75,7 +75,7 @@ func TestEmphasisRendering(t *testing.T) {
 	emph := wordDiffFile(files[0])[0][1]
 	highlighted := highlightAll(files)[0][0][1]
 
-	const darkAddEmph = "48;2;26;74;41"
+	const darkAddEmph = "48;2;23;84;73"
 	painted := regexp.MustCompile(darkAddEmph + `[;0-9]*m([^\x1b]*)`)
 	r := renderer{th: newTheme(true), width: 40}
 	for name, toks := range map[string][]chroma.Token{"plain": nil, "highlighted": highlighted} {

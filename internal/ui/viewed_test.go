@@ -70,7 +70,7 @@ func TestCollapsedFileRendering(t *testing.T) {
 	files := parse(t, fakeDiff("a.txt", "b.txt"))
 	r := renderDiff(renderInput{files: files, viewed: []bool{true, false}, th: newTheme(true)})
 	lines := plain(r.lines)
-	if lines[0] != "a.txt  +0 -0  ✓ Viewed" || lines[1] != "" || lines[2] != "b.txt  +0 -0" {
+	if lines[0] != "▎ a.txt  +0 -0  ✓ Viewed" || lines[1] != "" || lines[2] != "▎ b.txt  +0 -0" {
 		t.Errorf("lines %q", lines[:3])
 	}
 	if len(r.hunks) != 2 || r.hunks[0] != r.files[0] {

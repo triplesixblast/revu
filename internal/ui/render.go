@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -13,13 +12,6 @@ import (
 )
 
 const tabWidth = 4
-
-var (
-	addStyle    = lipgloss.NewStyle().Foreground(lipgloss.Green)
-	delStyle    = lipgloss.NewStyle().Foreground(lipgloss.Red)
-	gutterStyle = lipgloss.NewStyle().Faint(true)
-	noteStyle   = lipgloss.NewStyle().Faint(true).Italic(true)
-)
 
 type rendered struct {
 	lines                 []string
@@ -33,7 +25,7 @@ type rendered struct {
 type hunkRef struct{ file, hunk int }
 
 type renderer struct {
-	th    theme
+	th    *theme
 	width int
 }
 
@@ -44,7 +36,7 @@ type renderInput struct {
 	viewed []bool
 	width  int
 	split  bool
-	th     theme
+	th     *theme
 	match  searchMatch
 	note   *noteLine
 }
@@ -70,7 +62,7 @@ func renderDiff(in renderInput) rendered {
 			continue
 		}
 		for _, note := range fileNotes(f) {
-			r.lines = append(r.lines, noteStyle.Render(note))
+			r.lines = append(r.lines, th.muted.Italic(true).Render(note))
 		}
 		w := numWidth(f)
 		for j, h := range f.Hunks {
@@ -83,7 +75,7 @@ func renderDiff(in renderInput) rendered {
 				r.hunks = append(r.hunks, len(r.lines))
 			}
 			r.refs = append(r.refs, ref)
-			r.lines = append(r.lines, th.hunk.Render(pad(hunkHeader(h), width)))
+			r.lines = append(r.lines, rr.hunkHeading(h))
 
 			d := hunkDeco{}
 			matchLine := in.match.lineIndex(i, j, h)
@@ -113,7 +105,7 @@ func renderDiff(in renderInput) rendered {
 				if k == noteIndex {
 					r.noteRow = len(r.lines)
 				}
-				nums := fmt.Sprintf("%*s %*s%s", w, lineNum(l.OldNum), w, lineNum(l.NewNum), noteMarker(k == noteIndex))
+				nums := lineNumbers(l, w, k == noteIndex)
 				toks, spans := d.at(k)
 				var match span
 				if k == matchLine {
@@ -122,7 +114,7 @@ func renderDiff(in renderInput) rendered {
 					r.matchColumn = len(nums) + len(signs[l.Kind]) + ansi.StringWidth(lineText(l)[:match.start])
 				}
 				s, sw := rr.cell(l, nums, toks, spans, match)
-				r.lines = append(r.lines, rr.padTo(s, sw, l.Kind, width))
+				r.lines = append(r.lines, padTo(s, sw, width))
 			}
 		}
 	}
@@ -155,20 +147,39 @@ func (r renderer) fileHeader(f *diff.File, viewed bool) string {
 		name = sanitize(f.OldPath) + " → " + sanitize(f.NewPath)
 	}
 	added, deleted := f.Stats()
-	head := name + "  "
+	const rail = "▎ "
 	add := fmt.Sprintf("+%d", added)
 	del := fmt.Sprintf("-%d", deleted)
 	mark := ""
 	if viewed {
 		mark = "  ✓ Viewed"
 	}
-	rest := r.width - ansi.StringWidth(head+add+" "+del+mark)
-	return r.th.file.Render(head) +
-		r.th.file.Foreground(r.th.addFg).Render(add) +
-		r.th.file.Render(" ") +
-		r.th.file.Foreground(r.th.delFg).Render(del) +
-		r.th.file.Foreground(r.th.addFg).Render(mark) +
-		r.th.file.Render(strings.Repeat(" ", max(rest, 0)))
+	fixed := ansi.StringWidth(rail + add + " " + del + mark)
+	if r.width > 0 {
+		name = ansi.Truncate(name, max(r.width-fixed-2, 0), "…")
+	}
+	gap := strings.Repeat(" ", max(2, r.width-fixed-ansi.StringWidth(name)))
+	header := r.th.accent.Render(rail) + r.th.file.Render(name) + gap +
+		r.th.add.Render(add) + " " + r.th.del.Render(del) + r.th.muted.Render(mark)
+	if r.width > 0 {
+		return ansi.Truncate(header, r.width, "…")
+	}
+	return header
+}
+
+func (r renderer) hunkHeading(h *diff.Hunk) string {
+	ranges := fmt.Sprintf("@@ -%d,%d +%d,%d @@", h.OldStart, h.OldLines, h.NewStart, h.NewLines)
+	label := "  " + r.th.hunk.Render(ranges)
+	if h.Section != "" {
+		label += " " + r.th.muted.Render(sanitize(h.Section))
+	}
+	if r.width > 0 {
+		label = ansi.Truncate(label, r.width, "…")
+	}
+	if room := r.width - ansi.StringWidth(label); room > 0 {
+		label += " " + r.th.rule.Render(strings.Repeat("─", room-1))
+	}
+	return label
 }
 
 func fileNotes(f *diff.File) []string {
@@ -192,14 +203,6 @@ func fileNotes(f *diff.File) []string {
 	return notes
 }
 
-func hunkHeader(h *diff.Hunk) string {
-	s := fmt.Sprintf("@@ -%d,%d +%d,%d @@", h.OldStart, h.OldLines, h.NewStart, h.NewLines)
-	if h.Section != "" {
-		s += " " + sanitize(h.Section)
-	}
-	return s
-}
-
 func numWidth(f *diff.File) int {
 	maxNum := 0
 	for _, h := range f.Hunks {
@@ -209,6 +212,10 @@ func numWidth(f *diff.File) int {
 }
 
 var signs = [3]string{diff.Context: "  ", diff.Addition: "+ ", diff.Deletion: "- "}
+
+func lineNumbers(l diff.Line, width int, selected bool) string {
+	return fmt.Sprintf("%*s %*s%s", width, lineNum(l.OldNum), width, lineNum(l.NewNum), noteMarker(selected))
+}
 
 func noteMarker(selected bool) string {
 	if selected {
@@ -261,14 +268,8 @@ func (r renderer) cell(l diff.Line, nums string, toks []chroma.Token, emph []spa
 	return b.String(), len(nums) + len(signs[k]) + ansi.StringWidth(text)
 }
 
-func (r renderer) padTo(s string, w int, kind diff.LineKind, target int) string {
-	if w >= target {
-		return s
-	}
-	var b strings.Builder
-	b.WriteString(s)
-	paint(&b, r.th.line[kind], strings.Repeat(" ", target-w))
-	return b.String()
+func padTo(s string, w, target int) string {
+	return s + strings.Repeat(" ", max(target-w, 0))
 }
 
 func paint(b *strings.Builder, sgr, text string) {
@@ -290,10 +291,6 @@ func lineNum(n int) string {
 		return ""
 	}
 	return strconv.Itoa(n)
-}
-
-func pad(s string, w int) string {
-	return s + strings.Repeat(" ", max(w-ansi.StringWidth(s), 0))
 }
 
 // Diff content is untrusted: expand tabs and make control characters visible

@@ -4,24 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/triplesixblast/revu/internal/diff"
-)
-
-var (
-	dirStyle     = lipgloss.NewStyle().Foreground(lipgloss.Blue)
-	cursorStyle  = lipgloss.NewStyle().Reverse(true)
-	currentStyle = lipgloss.NewStyle().Bold(true)
-	separator    = gutterStyle.Render("│")
-	statusStyles = map[diff.Status]lipgloss.Style{
-		diff.Modified: lipgloss.NewStyle().Foreground(lipgloss.Yellow),
-		diff.Added:    addStyle,
-		diff.Deleted:  delStyle,
-		diff.Renamed:  lipgloss.NewStyle().Foreground(lipgloss.Cyan),
-		diff.Copied:   lipgloss.NewStyle().Foreground(lipgloss.Cyan),
-	}
 )
 
 type treeEntry struct {
@@ -62,8 +47,7 @@ func (n *treeNode) dir(name string) *treeNode {
 	return c
 }
 
-// Chains of directories with a single subdirectory collapse into one row,
-// like GitHub's "src/main/java/".
+// Chains of directories with a single subdirectory collapse into one row.
 func (n *treeNode) flatten(depth int, out *[]treeEntry) {
 	for _, c := range n.children {
 		if c.file >= 0 {
@@ -87,7 +71,7 @@ func (m Model) treeView() string {
 		if i := m.treeOffset + r; i < len(m.tree) {
 			row = m.treeRow(i)
 		}
-		rows[r] = fit(row, m.treeWidth) + separator
+		rows[r] = fit(row, m.treeWidth) + m.theme.separator
 	}
 	return strings.Join(rows, "\n")
 }
@@ -96,13 +80,13 @@ func (m Model) treeRow(i int) string {
 	e := m.tree[i]
 	indent := strings.Repeat("  ", e.depth)
 	if e.file < 0 {
-		return indent + dirStyle.Render(sanitize(e.name))
+		return indent + m.theme.muted.Render(sanitize(e.name))
 	}
 
 	f, s := m.files[e.file], m.stats[e.file]
-	letter, letterStyle := string("MADRC"[f.Status]), statusStyles[f.Status]
+	letter, letterStyle := string("MADRC"[f.Status]), m.theme.treeStatus[f.Status]
 	if m.viewed[e.file] {
-		letter, letterStyle = "✓", addStyle
+		letter, letterStyle = "✓", m.theme.muted
 	}
 	stats := fmt.Sprintf("+%d -%d", s.added, s.deleted)
 	fixed := len(indent) + ansi.StringWidth(letter) + 1 + 1 + len(stats)
@@ -110,16 +94,16 @@ func (m Model) treeRow(i int) string {
 	gap := strings.Repeat(" ", max(m.treeWidth-fixed-ansi.StringWidth(name), 0)+1)
 
 	if i == m.cursor {
-		style := currentStyle
+		style := m.theme.accent.Bold(true)
 		if m.focus == focusTree {
-			style = cursorStyle
+			style = m.theme.selection
 		}
 		return indent + style.Render(fit(letter+" "+name+gap+stats, m.treeWidth-len(indent)))
 	}
 	if m.viewed[e.file] {
-		name = gutterStyle.Render(name)
+		name = m.theme.muted.Render(name)
 	}
-	return indent + letterStyle.Render(letter) + " " + name + gap + gutterStyle.Render(stats)
+	return indent + letterStyle.Render(letter) + " " + name + gap + m.theme.muted.Render(stats)
 }
 
 func fit(s string, w int) string {

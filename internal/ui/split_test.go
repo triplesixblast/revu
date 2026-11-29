@@ -32,13 +32,13 @@ func TestSplitRendering(t *testing.T) {
 	files := parse(t, splitDiff)
 	r := renderDiff(renderInput{files: files, width: 41, th: newTheme(true), split: true})
 	want := []string{
-		"f.txt  +2 -2                             ",
-		"@@ -1,4 +1,4 @@                          ",
-		"1   ctx one         │1   ctx one         ",
-		"2 - old a           │2 + new a           ",
-		"3 - old b           │                    ",
-		"4   ctx two         │3   ctx two         ",
-		"                    │4 + added           ",
+		"▎ f.txt                             +2 -2",
+		"  @@ -1,4 +1,4 @@ ───────────────────────",
+		"1 1   ctx one" + strings.Repeat(" ", 28),
+		"2   - old a         │  2 + new a         ",
+		"3   - old b         │                    ",
+		"4 3   ctx two" + strings.Repeat(" ", 28),
+		"                    │  4 + added         ",
 	}
 	if got := plain(r.lines); !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got %q\nwant %q", got, want)
@@ -55,8 +55,19 @@ func TestSplitTruncatesLongLines(t *testing.T) {
 	r := renderDiff(renderInput{files: files, width: 31, th: newTheme(true), split: true})
 	row := ansi.Strip(r.lines[2])
 	left, right, _ := strings.Cut(row, "│")
-	if ansi.StringWidth(left) != 15 || !strings.HasSuffix(left, "…") || !strings.HasPrefix(right, "1 + short") {
+	if ansi.StringWidth(left) != 15 || !strings.HasSuffix(left, "…") || !strings.HasPrefix(right, "  1 + short") {
 		t.Errorf("row %q", row)
+	}
+}
+
+func TestSplitContextUsesFullWidth(t *testing.T) {
+	const context = "context that won't fit in one column"
+	files := parse(t, "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n "+context+"\n-before\n+after\n")
+	note := noteLine{oldNum: 1, newNum: 1}
+	r := renderDiff(renderInput{files: files, width: 45, th: newTheme(true), split: true, note: &note})
+	row := ansi.Strip(r.lines[2])
+	if r.noteRow != 2 || !strings.HasPrefix(row, "1 1>  "+context) || strings.Count(row, context) != 1 || strings.Contains(row, "│") {
+		t.Fatalf("expected a single full-width context line with its note marker, got %q", row)
 	}
 }
 

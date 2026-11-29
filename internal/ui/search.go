@@ -233,7 +233,7 @@ func (m Model) fileSearchView() string {
 		}
 		row := ansi.Truncate("  "+sanitize(path), m.width, "…")
 		if first+i == s.fileCursor {
-			row = cursorStyle.Render(fit(row, m.width))
+			row = m.theme.selection.Render(fit(row, m.width))
 		}
 		rows[i+1] = row
 	}

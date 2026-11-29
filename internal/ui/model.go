@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"sort"
-	"strings"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -29,8 +28,6 @@ type expandedMsg struct {
 }
 
 const minWidthForTree = 60
-
-var statusStyle = lipgloss.NewStyle().Reverse(true)
 
 type focus int
 
@@ -73,7 +70,7 @@ type Model struct {
 	treeOffset int
 	treeWidth  int
 	width      int
-	dark       bool
+	theme      *theme
 	layout     layout
 	focus      focus
 	vp         viewport.Model
@@ -112,7 +109,7 @@ func newModel(files []*diff.File, title string, store *viewed.Store, loader cont
 		hunkCursor: -1,
 		tree:       buildTree(files),
 		entryOf:    make([]int, len(files)),
-		dark:       true,
+		theme:      newTheme(true),
 		vp:         viewport.New(),
 		context:    loader,
 		search:     searchState{row: -1},
@@ -151,7 +148,7 @@ func (m *Model) render() {
 		viewed: m.viewed,
 		width:  m.vp.Width(),
 		split:  split,
-		th:     newTheme(m.dark),
+		th:     m.theme,
 		match:  m.search.current(),
 		note:   m.noteTarget,
 	})
@@ -237,7 +234,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resize(msg.Width, msg.Height)
 		return m, nil
 	case tea.BackgroundColorMsg:
-		m.dark = msg.IsDark()
+		m.theme = newTheme(msg.IsDark())
 		m.render()
 		return m, nil
 	case highlightedMsg:
@@ -648,20 +645,20 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) statusBar() string {
+	style := m.theme.status.Width(m.width)
 	if m.help != nil {
-		return statusStyle.Render(ansi.Truncate(" ? / Esc close · ↑/↓ scroll · PgUp/PgDn page ", m.width, "…"))
+		return style.Render(ansi.Truncate(" ? / Esc close · ↑/↓ scroll · PgUp/PgDn page ", m.width, "…"))
 	}
 	if n := len(m.noteList); n > 0 {
 		status := fmt.Sprintf(" %d/%d · ↑/↓ select · Enter jump · Esc close ", m.noteCursor+1, n)
-		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
+		return style.Render(ansi.Truncate(status, m.width, "…"))
 	}
 	if m.noteEditor.active() {
-		return statusStyle.Render(ansi.Truncate(m.noteEditor.status(), m.width, "…"))
+		return style.Render(ansi.Truncate(m.noteEditor.status(), m.width, "…"))
 	}
 	if status := m.search.status(); status != "" && m.flash == "" {
-		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
+		return style.Render(ansi.Truncate(status, m.width, "…"))
 	}
-	hint := "? help · / search · c note · C list · y hunk · Y copy notes · Ctrl+P files · q quit"
 	seen := 0
 	for _, v := range m.viewed {
 		if v {
@@ -679,7 +676,10 @@ func (m Model) statusBar() string {
 	if m.isSplit() {
 		mode = "split"
 	}
-	right := fmt.Sprintf(" %s · %3.f%% · %s ", mode, m.vp.ScrollPercent()*100, hint)
-	gap := max(m.width-ansi.StringWidth(left)-ansi.StringWidth(right), 0)
-	return statusStyle.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, m.width, "…"))
+	right := " ? help "
+	if m.width >= 40 {
+		right = fmt.Sprintf(" %s · %.0f%% ·", mode, m.vp.ScrollPercent()*100) + right
+	}
+	width := max(m.width-ansi.StringWidth(right), 0)
+	return style.Render(fit(ansi.Truncate(left, width, "…"), width) + ansi.Truncate(right, m.width, ""))
 }

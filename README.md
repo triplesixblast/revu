@@ -1,6 +1,6 @@
 # revu
 
-Review git diffs in your terminal the way you review pull requests on GitHub.
+Review local Git diffs in your terminal.
 
 > Work in progress.
 
@@ -20,6 +20,9 @@ revu main..feature   # a range
 
 Press `?` to open keyboard shortcuts. Scroll with the arrow keys or `Page Up`
 and `Page Down`, then press `?` or `Esc` to return to the diff.
+
+Press `s` to switch between unified and split view. Split view shows shared
+context once across the full width and puts deleted and added lines side by side.
 
 ### Search
 
