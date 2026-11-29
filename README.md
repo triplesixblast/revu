@@ -1,70 +1,126 @@
 # revu
 
-Review local Git diffs in your terminal.
+[Русский](README.ru.md)
 
-> Work in progress.
+Review local Git diffs in your terminal. Browse changed files, expand context
+around a hunk, and leave line notes you can copy into an agent's chat.
 
-## Install
+## Installation
 
-From a checkout of this repository, run the installer.
+Clone the repository and run the installer.
 
 ```sh
+git clone https://github.com/triplesixblast/revu.git
+cd revu
 ./install.sh
 ```
 
-The script uses a Go installation that meets `go.mod`. If needed, it downloads
-and verifies Go on Linux and macOS (x86-64 and ARM64) with `curl`, `tar`, and
-`sha256sum` or `shasum`. The downloaded toolchain is cached under
-`${XDG_CACHE_HOME:-$HOME/.cache}/revu/toolchains`. Installation runs as the
-current user.
+The installer builds the current checkout using a Go version that meets
+`go.mod`. On Linux and macOS (x86-64 and ARM64), it can download and verify an
+official Go archive with `curl`, `tar`, and either `sha256sum` or `shasum`.
+The toolchain is cached under `${XDG_CACHE_HOME:-$HOME/.cache}/revu/toolchains`.
+The first installation may need internet access to fetch Go and dependencies.
+The script runs as the current user and installs to `~/.local/bin/revu` by default.
 
-The script builds the current checkout into `~/.local/bin/revu`. Run it again
-after updating the checkout to reinstall. Set `REVU_INSTALL_DIR` to choose a
-different destination. If needed, add the default directory to your `PATH`.
+If the default installation directory is missing from `PATH`, add it to your
+shell configuration or run this in the current shell.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
+revu --version
 ```
 
-## Usage
+Run `./install.sh` again after updating the checkout. Use `REVU_INSTALL_DIR`
+to choose a different destination.
 
 ```sh
-revu                 # working tree changes
-revu HEAD~3          # a single commit
-revu main..feature   # a range
+REVU_INSTALL_DIR="$HOME/bin" ./install.sh
 ```
 
-Press `?` to open keyboard shortcuts. Scroll with the arrow keys or `Page Up`
-and `Page Down`, then press `?` or `Esc` to return to the diff.
+## Opening a diff
 
-Press `s` to switch between unified and split view. Split view shows shared
-context once across the full width and puts deleted and added lines side by side.
+Run `revu` from the Git repository you want to review. A run with no revisions
+shows both staged and unstaged changes to tracked files against `HEAD`. Use
+`--` before one or more paths to narrow the review.
 
-### Search
+```sh
+revu                     # working tree changes
+revu HEAD                # changes introduced by the latest commit
+revu HEAD~3              # changes introduced by a specific earlier commit
+revu main..feature       # compare the trees at the two branch tips
+revu main...feature      # compare the merge base with feature
+revu HEAD -- README.md   # limit a commit diff to one file
+revu -- internal/        # limit working tree changes to a directory
+```
 
-- `/` searches added and deleted lines. Press Enter to jump to the first match,
-  then use `f` for the next match and `Shift+F` for the previous match.
-  `Esc` clears the search.
-- `Ctrl+P` filters changed files by any part of the path. Use the arrow keys
-  to select a file and press Enter to jump to it.
+You can also pipe a Git patch into `revu`. This example opens only the staged
+changes.
 
-### Copy a hunk
+```sh
+git diff --cached --no-color --no-ext-diff | revu
+```
 
-Use `n` and `N` to move between hunks, then press `y` to copy the current hunk
-with its file paths and line ranges. Paste it into your agent's chat or any text
-field. Clipboard access requires a terminal with OSC 52 enabled.
+## Reviewing changes
+
+Press `s` to switch between unified and split views. Split view puts deletions
+on the left and additions on the right. Shared context spans both columns, with
+line numbers for both versions. A diff pane at least 160 columns wide starts in
+split view. The interface adapts to light and dark terminal backgrounds.
+
+When reviewing multiple files on a wide terminal, the file tree shows changed
+paths and line counts. Click a file to jump to it, or use `Tab` to move focus
+between the tree and the diff.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` or `↓` / `↑` | Scroll the diff or move through the file tree |
+| `PgDn` / `PgUp` | Scroll one page down or up |
+| `h` / `l` or `←` / `→` | Scroll horizontally in unified view |
+| `]` / `[` | Next file / start of the current file, then the previous file |
+| `n` / `Shift+N` | Go to the next or previous hunk |
+| `e` / `Shift+E` | Expand up to 20 context lines above or below the hunk |
+| `v` | Toggle the current file's Viewed mark |
+| `?` | Open keyboard help. Press `?` or `Esc` to return |
+| `q` | Quit from the diff |
+
+Context expansion is available when `revu` reads a diff from the repository.
+Marking a file as Viewed collapses it and moves to the next unreviewed file
+when one follows it. Marks are saved in the repository's Git directory,
+usually at `.git/revu/viewed`, and apply to that particular version of the diff.
+
+### Finding text and files
+
+- Press `/`, type a query, then press `Enter`. The search looks through added
+  and deleted lines. Use `f` for the next match and `Shift+F` for the previous
+  one. `Esc` clears the search.
+- Press `Ctrl+P` to filter changed files by any part of their path. Pick a file
+  with the arrow keys and press `Enter` to jump to it.
+
+### Copying a hunk
+
+Press `y` to copy the current hunk as a unified diff, including both file paths
+and the line ranges. Clipboard copying uses OSC 52, which must be enabled in
+your terminal.
 
 ### Line notes
 
-Press `c` in the current hunk, select a line with the arrow keys, and press
-`Enter` to write a note. Press `Enter` again to save, or `Esc` to cancel.
-Lines with notes have a `*` in the picker. To edit a note, select its line again.
-Clear its text and save to remove it. Notes last until you exit `revu`.
+1. Press `c` in the current hunk. Pick a line with the arrow keys and press
+   `Enter` to write a note. Press `Enter` again to save or `Esc` to cancel.
+2. Press `Shift+C` to list your notes. Select one and press `Enter` to jump to
+   its line, marked with `>`. Press `Esc` to clear the marker, or press `c` and
+   then `Enter` to edit the note. Clear the text and save to remove it.
+3. Press `Shift+Y` to copy all notes as Markdown. The export groups notes by
+   hunk and includes file paths, old and new line numbers, and the relevant
+   diff. Paste it into an agent's chat or a document.
 
-Press `Shift+C` to list notes. Select one with the arrow keys and press `Enter`
-to jump to its line, marked with `>`. Press `c` to edit the selected note or
-`Esc` to clear the marker.
+In the line picker, `*` marks lines that have notes. Notes last until you exit
+`revu`. Copy them before quitting if you want to keep them.
 
-Press `Shift+Y` to copy all notes as Markdown. Notes are grouped by hunk with
-their old and new line numbers and the relevant diff, ready to paste into an
-agent's chat.
+## Development
+
+With the Go toolchain on `PATH`, build and test from the checkout.
+
+```sh
+go build .
+go test ./...
+```
