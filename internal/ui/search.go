@@ -172,6 +172,7 @@ func (m *Model) jumpToMatch() {
 	if m.search.row >= 0 {
 		m.focus = focusDiff
 		m.revealMatch()
+		m.hunkCursor = m.hunkAt(m.search.row)
 		m.cursor = m.entryOf[m.search.current().file]
 		m.scrollTree()
 	}

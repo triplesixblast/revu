@@ -66,6 +66,7 @@ type Model struct {
 	starts     []int
 	hunks      []int
 	hunkRefs   []hunkRef
+	hunkCursor int
 	tree       []treeEntry
 	entryOf    []int
 	cursor     int
@@ -94,19 +95,20 @@ func newModel(files []*diff.File, title string, store *viewed.Store, loader cont
 		store, _ = viewed.Open("")
 	}
 	m := Model{
-		title:   sanitize(title),
-		files:   files,
-		stats:   make([]fileStats, len(files)),
-		store:   store,
-		keys:    make([]string, len(files)),
-		viewed:  make([]bool, len(files)),
-		emph:    make([]fileSpans, len(files)),
-		tree:    buildTree(files),
-		entryOf: make([]int, len(files)),
-		dark:    true,
-		vp:      viewport.New(),
-		context: loader,
-		search:  searchState{row: -1},
+		title:      sanitize(title),
+		files:      files,
+		stats:      make([]fileStats, len(files)),
+		store:      store,
+		keys:       make([]string, len(files)),
+		viewed:     make([]bool, len(files)),
+		emph:       make([]fileSpans, len(files)),
+		hunkCursor: -1,
+		tree:       buildTree(files),
+		entryOf:    make([]int, len(files)),
+		dark:       true,
+		vp:         viewport.New(),
+		context:    loader,
+		search:     searchState{row: -1},
 	}
 	for i, f := range files {
 		m.keys[i] = viewed.Key(f)
@@ -313,6 +315,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "N":
 			m.jumpHunk(-1)
 			return m, nil
+		case "y":
+			cmd := m.copyHunk()
+			return m, cmd
 		case "e":
 			if m.context == nil {
 				m.flash = "context is unavailable for this diff"
@@ -332,10 +337,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch msg.String() {
 		case "g", "home":
+			m.hunkCursor = -1
 			m.vp.GotoTop()
 			m.syncCursor()
 			return m, nil
 		case "G", "end":
+			m.hunkCursor = -1
 			m.vp.GotoBottom()
 			m.syncCursor()
 			return m, nil
@@ -346,8 +353,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	var cmd tea.Cmd
+	y := m.vp.YOffset()
 	m.vp, cmd = m.vp.Update(msg)
-	m.syncCursor()
+	if m.vp.YOffset() != y {
+		m.hunkCursor = -1
+	}
+	if m.hunkCursor < 0 {
+		m.syncCursor()
+	}
 	return m, cmd
 }
 
@@ -394,6 +407,7 @@ func (m *Model) selectEntry(i int) {
 		return
 	}
 	m.cursor = i
+	m.hunkCursor = -1
 	m.vp.SetYOffset(m.starts[m.tree[i].file])
 	m.scrollTree()
 }
@@ -433,8 +447,33 @@ func (m *Model) prevFile() {
 	m.selectEntry(m.nextFile(m.cursor, -1))
 }
 
+func (m Model) currentDiffRow() int {
+	if m.hunkCursor >= 0 {
+		return m.hunks[m.hunkCursor]
+	}
+	if len(m.files) == 0 {
+		return 0
+	}
+	return max(m.vp.YOffset(), m.starts[m.tree[m.cursor].file])
+}
+
+func (m Model) hunkAt(row int) int {
+	i := sort.SearchInts(m.hunks, row)
+	if i == len(m.hunks) || m.hunks[i] != row {
+		i--
+	}
+	if i < 0 {
+		return -1
+	}
+	nextFile := m.hunkRefs[i].file + 1
+	if nextFile < len(m.starts) && m.starts[nextFile] <= row {
+		return -1
+	}
+	return i
+}
+
 func (m *Model) jumpHunk(dir int) {
-	y := m.vp.YOffset()
+	y := m.currentDiffRow()
 	i := sort.SearchInts(m.hunks, y+1)
 	if dir < 0 {
 		i = sort.SearchInts(m.hunks, y) - 1
@@ -442,8 +481,14 @@ func (m *Model) jumpHunk(dir int) {
 	if i < 0 || i >= len(m.hunks) {
 		return
 	}
+	m.hunkCursor = i
 	m.vp.SetYOffset(m.hunks[i])
-	m.syncCursor()
+	ref := m.hunkRefs[i]
+	m.cursor = m.entryOf[ref.file]
+	m.scrollTree()
+	if m.vp.YOffset() != m.hunks[i] {
+		m.flash = fmt.Sprintf("hunk %d/%d · %s", ref.hunk+1, len(m.files[ref.file].Hunks), m.files[ref.file].Path())
+	}
 }
 
 func (m *Model) click(mouse tea.Mouse) {
@@ -520,7 +565,7 @@ func (m Model) statusBar() string {
 	if status := m.search.status(); status != "" && m.flash == "" {
 		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
 	}
-	hint := "/ search · Ctrl+P files · q quit"
+	hint := "/ search · Ctrl+P files · y copy · q quit"
 	seen := 0
 	for _, v := range m.viewed {
 		if v {

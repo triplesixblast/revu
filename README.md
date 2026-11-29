@@ -25,3 +25,9 @@ revu main..feature   # a range
   `Esc` clears the search.
 - `Ctrl+P` filters changed files by any part of the path. Use the arrow keys
   to select a file and press Enter to jump to it.
+
+### Copy a hunk
+
+Use `n` and `N` to move between hunks, then press `y` to copy the current hunk
+with its file paths and line ranges. Paste it into your agent's chat or any text
+field. Clipboard access requires a terminal with OSC 52 enabled.
