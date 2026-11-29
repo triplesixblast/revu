@@ -79,6 +79,8 @@ type Model struct {
 	vp         viewport.Model
 	context    contextLoader
 	search     searchState
+	noteEditor noteEditor
+	notes      map[noteLine]string
 }
 
 func New(files []*diff.File, title string, store *viewed.Store) Model {
@@ -254,12 +256,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.MouseClickMsg:
-		if m.search.mode == searchClosed {
+		if m.search.mode == searchClosed && !m.noteEditor.active() {
 			m.click(msg.Mouse())
 		}
 		return m, nil
 	case tea.KeyPressMsg:
 		m.flash = ""
+		if m.noteEditor.active() {
+			cmd := m.noteKey(msg)
+			return m, cmd
+		}
 		if m.search.mode != searchClosed {
 			cmd := m.searchKey(msg)
 			return m, cmd
@@ -318,6 +324,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "y":
 			cmd := m.copyHunk()
 			return m, cmd
+		case "c":
+			m.openNoteEditor()
+			return m, nil
 		case "e":
 			if m.context == nil {
 				m.flash = "context is unavailable for this diff"
@@ -347,6 +356,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.syncCursor()
 			return m, nil
 		}
+	}
+	if m.noteEditor.active() {
+		if m.noteEditor.editing {
+			cmd := m.noteEditor.updateInput(msg)
+			return m, cmd
+		}
+		return m, nil
 	}
 	if m.search.mode != searchClosed {
 		cmd := m.updateSearch(msg)
@@ -457,6 +473,17 @@ func (m Model) currentDiffRow() int {
 	return max(m.vp.YOffset(), m.starts[m.tree[m.cursor].file])
 }
 
+func (m Model) currentHunk() (hunkRef, bool) {
+	i := m.hunkCursor
+	if i < 0 {
+		i = m.hunkAt(m.currentDiffRow())
+	}
+	if i < 0 {
+		return hunkRef{}, false
+	}
+	return m.hunkRefs[i], true
+}
+
 func (m Model) hunkAt(row int) int {
 	i := sort.SearchInts(m.hunks, row)
 	if i == len(m.hunks) || m.hunks[i] != row {
@@ -541,13 +568,18 @@ func (m *Model) resize(width, height int) {
 	if m.search.mode != searchClosed {
 		m.sizeSearchInput()
 	}
+	if m.noteEditor.editing {
+		m.noteEditor.sizeInput(width)
+	}
 	m.render()
 	m.scrollTree()
 }
 
 func (m Model) View() tea.View {
 	var body string
-	if m.search.mode == searchFiles {
+	if m.noteEditor.active() {
+		body = m.noteEditorView()
+	} else if m.search.mode == searchFiles {
 		body = m.fileSearchView()
 	} else {
 		body = m.vp.View()
@@ -562,10 +594,13 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) statusBar() string {
+	if m.noteEditor.active() {
+		return statusStyle.Render(ansi.Truncate(m.noteEditor.status(), m.width, "…"))
+	}
 	if status := m.search.status(); status != "" && m.flash == "" {
 		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
 	}
-	hint := "/ search · Ctrl+P files · y copy · q quit"
+	hint := "/ search · c note · y copy · Ctrl+P files · q quit"
 	seen := 0
 	for _, v := range m.viewed {
 		if v {
@@ -575,6 +610,9 @@ func (m Model) statusBar() string {
 	left := fmt.Sprintf(" %s · %d/%d viewed · +%d -%d ", m.title, seen, len(m.files), m.added, m.deleted)
 	if m.flash != "" {
 		left = " " + sanitize(m.flash) + " "
+	}
+	if n := len(m.notes); n > 0 {
+		left += fmt.Sprintf("· notes %d ", n)
 	}
 	mode := "unified"
 	if m.isSplit() {

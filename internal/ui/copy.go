@@ -11,15 +11,11 @@ import (
 )
 
 func (m *Model) copyHunk() tea.Cmd {
-	i := m.hunkCursor
-	if i < 0 {
-		i = m.hunkAt(m.currentDiffRow())
-	}
-	if i < 0 {
+	ref, ok := m.currentHunk()
+	if !ok {
 		m.flash = "no hunk selected"
 		return nil
 	}
-	ref := m.hunkRefs[i]
 	f := m.files[ref.file]
 	h := f.Hunks[ref.hunk]
 	m.flash = fmt.Sprintf("clipboard · %s · -%d +%d", f.Path(), h.OldStart, h.NewStart)

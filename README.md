@@ -31,3 +31,10 @@ revu main..feature   # a range
 Use `n` and `N` to move between hunks, then press `y` to copy the current hunk
 with its file paths and line ranges. Paste it into your agent's chat or any text
 field. Clipboard access requires a terminal with OSC 52 enabled.
+
+### Line notes
+
+Press `c` in the current hunk, select a line with the arrow keys, and press
+`Enter` to write a note. Press `Enter` again to save, or `Esc` to cancel.
+Lines with notes have a `*` in the picker. To edit a note, select its line again.
+Clear its text and save to remove it. Notes last until you exit `revu`.
