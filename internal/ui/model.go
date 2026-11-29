@@ -324,6 +324,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "y":
 			cmd := m.copyHunk()
 			return m, cmd
+		case "Y":
+			cmd := m.copyNotes()
+			return m, cmd
 		case "c":
 			m.openNoteEditor()
 			return m, nil
@@ -600,7 +603,7 @@ func (m Model) statusBar() string {
 	if status := m.search.status(); status != "" && m.flash == "" {
 		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
 	}
-	hint := "/ search · c note · y copy · Ctrl+P files · q quit"
+	hint := "/ search · c note · y hunk · Y notes · Ctrl+P files · q quit"
 	seen := 0
 	for _, v := range m.viewed {
 		if v {
