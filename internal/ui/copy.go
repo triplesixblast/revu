@@ -32,26 +32,16 @@ func (m *Model) copyNotes() tea.Cmd {
 }
 
 func (m Model) notesMarkdown() string {
-	annotated := make(map[hunkRef]struct{})
-	for line := range m.notes {
-		annotated[line.hunkRef] = struct{}{}
-	}
 	var b strings.Builder
 	b.WriteString("# Diff review notes\n")
-	for _, ref := range m.hunkRefs {
-		if _, ok := annotated[ref]; !ok {
-			continue
-		}
-		f := m.files[ref.file]
-		h := f.Hunks[ref.hunk]
+	for _, group := range m.notesByHunk() {
+		f := m.files[group.file]
+		h := f.Hunks[group.hunk]
 		path := sanitize(f.Path())
 		fence := markdownFence(path, 1)
 		fmt.Fprintf(&b, "\n## %s %s %s\n\n", fence, path, fence)
-		for _, line := range h.Lines {
-			key := noteLine{hunkRef: ref, oldNum: line.OldNum, newNum: line.NewNum}
-			if note, ok := m.notes[key]; ok {
-				fmt.Fprintf(&b, "- %s: %s\n", key.location(), note)
-			}
+		for _, line := range group.lines {
+			fmt.Fprintf(&b, "- %s: %s\n", line.location(), m.notes[line])
 		}
 		patch := hunkPatch(f, h)
 		fence = markdownFence(patch, 3)

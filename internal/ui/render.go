@@ -27,6 +27,7 @@ type rendered struct {
 	hunks                 []int
 	refs                  []hunkRef
 	matchRow, matchColumn int
+	noteRow               int
 }
 
 type hunkRef struct{ file, hunk int }
@@ -45,12 +46,13 @@ type renderInput struct {
 	split  bool
 	th     theme
 	match  searchMatch
+	note   *noteLine
 }
 
 func renderDiff(in renderInput) rendered {
 	files, tokens, emph, width, th, split := in.files, in.tokens, in.emph, in.width, in.th, in.split
 	rr := renderer{th: th, width: width}
-	r := rendered{files: make([]int, len(files)), matchRow: -1}
+	r := rendered{files: make([]int, len(files)), matchRow: -1, noteRow: -1}
 	for i, f := range files {
 		if i > 0 {
 			r.lines = append(r.lines, "")
@@ -60,7 +62,7 @@ func renderDiff(in renderInput) rendered {
 		r.lines = append(r.lines, rr.fileHeader(f, collapsed))
 		// A collapsed file keeps one stop per hunk at its header so hunk
 		// indices stay the same whether files are collapsed or not.
-		if collapsed && (in.match.end == 0 || in.match.file != i) {
+		if collapsed && (in.match.end == 0 || in.match.file != i) && (in.note == nil || in.note.file != i) {
 			for j := range f.Hunks {
 				r.hunks = append(r.hunks, r.files[i])
 				r.refs = append(r.refs, hunkRef{i, j})
@@ -72,6 +74,7 @@ func renderDiff(in renderInput) rendered {
 		}
 		w := numWidth(f)
 		for j, h := range f.Hunks {
+			ref := hunkRef{i, j}
 			// The first hunk is reached at its file header, otherwise jumping
 			// from a file to its first hunk would only move a line or two.
 			if j == 0 {
@@ -79,11 +82,15 @@ func renderDiff(in renderInput) rendered {
 			} else {
 				r.hunks = append(r.hunks, len(r.lines))
 			}
-			r.refs = append(r.refs, hunkRef{i, j})
+			r.refs = append(r.refs, ref)
 			r.lines = append(r.lines, th.hunk.Render(pad(hunkHeader(h), width)))
 
 			d := hunkDeco{}
 			matchLine := in.match.lineIndex(i, j, h)
+			noteIndex := -1
+			if in.note != nil {
+				noteIndex = in.note.lineIndex(ref, h)
+			}
 			if tokens != nil && tokens[i] != nil {
 				d.tokens = tokens[i][j]
 			}
@@ -95,12 +102,18 @@ func renderDiff(in renderInput) rendered {
 					if matchLine >= 0 && (row.left == matchLine || row.right == matchLine) {
 						r.matchRow = len(r.lines)
 					}
-					r.lines = append(r.lines, rr.splitRow(h, row, w, d, matchLine, in.match.span))
+					if noteIndex >= 0 && (row.left == noteIndex || row.right == noteIndex) {
+						r.noteRow = len(r.lines)
+					}
+					r.lines = append(r.lines, rr.splitRow(h, row, w, d, matchLine, noteIndex, in.match.span))
 				}
 				continue
 			}
 			for k, l := range h.Lines {
-				nums := fmt.Sprintf("%*s %*s ", w, lineNum(l.OldNum), w, lineNum(l.NewNum))
+				if k == noteIndex {
+					r.noteRow = len(r.lines)
+				}
+				nums := fmt.Sprintf("%*s %*s%s", w, lineNum(l.OldNum), w, lineNum(l.NewNum), noteMarker(k == noteIndex))
 				toks, spans := d.at(k)
 				var match span
 				if k == matchLine {
@@ -196,6 +209,13 @@ func numWidth(f *diff.File) int {
 }
 
 var signs = [3]string{diff.Context: "  ", diff.Addition: "+ ", diff.Deletion: "- "}
+
+func noteMarker(selected bool) string {
+	if selected {
+		return ">"
+	}
+	return " "
+}
 
 // cell paints line numbers, sign and text, and returns the result with its
 // display width.

@@ -16,6 +16,48 @@ type noteLine struct {
 	oldNum, newNum int
 }
 
+func (ref hunkRef) noteLine(l diff.Line) noteLine {
+	return noteLine{hunkRef: ref, oldNum: l.OldNum, newNum: l.NewNum}
+}
+
+func (n noteLine) lineIndex(ref hunkRef, h *diff.Hunk) int {
+	if n.hunkRef == ref {
+		for i, line := range h.Lines {
+			if ref.noteLine(line) == n {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+type hunkNotes struct {
+	hunkRef
+	lines []noteLine
+}
+
+func (m Model) notesByHunk() []hunkNotes {
+	annotated := make(map[hunkRef]struct{})
+	for line := range m.notes {
+		annotated[line.hunkRef] = struct{}{}
+	}
+	groups := make([]hunkNotes, 0, len(annotated))
+	for _, ref := range m.hunkRefs {
+		if _, ok := annotated[ref]; !ok {
+			continue
+		}
+		group := hunkNotes{hunkRef: ref}
+		for _, line := range m.files[ref.file].Hunks[ref.hunk].Lines {
+			key := ref.noteLine(line)
+			if _, ok := m.notes[key]; ok {
+				group.lines = append(group.lines, key)
+			}
+		}
+		groups = append(groups, group)
+	}
+	return groups
+}
+
 type noteEditor struct {
 	hunkRef
 	lines   []diff.Line
@@ -27,8 +69,7 @@ type noteEditor struct {
 func (e noteEditor) active() bool { return len(e.lines) > 0 }
 
 func (e noteEditor) line(i int) noteLine {
-	l := e.lines[i]
-	return noteLine{hunkRef: e.hunkRef, oldNum: l.OldNum, newNum: l.NewNum}
+	return e.hunkRef.noteLine(e.lines[i])
 }
 
 func (e *noteEditor) sizeInput(width int) {
@@ -49,10 +90,14 @@ func (m *Model) openNoteEditor() {
 		return
 	}
 	h := m.files[ref.file].Hunks[ref.hunk]
+	cursor := m.search.current().lineIndex(ref.file, ref.hunk, h)
+	if m.noteTarget != nil && m.noteTarget.hunkRef == ref {
+		cursor = m.noteTarget.lineIndex(ref, h)
+	}
 	m.noteEditor = noteEditor{
 		hunkRef: ref,
 		lines:   h.Lines,
-		cursor:  max(0, m.search.current().lineIndex(ref.file, ref.hunk, h)),
+		cursor:  max(0, cursor),
 	}
 }
 
@@ -97,6 +142,10 @@ func (m *Model) saveNote() {
 			return
 		}
 		delete(m.notes, key)
+		if m.noteTarget != nil && *m.noteTarget == key {
+			m.noteTarget = nil
+			m.render()
+		}
 		m.flash = "note removed"
 	} else {
 		if m.notes == nil {

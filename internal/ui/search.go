@@ -168,6 +168,7 @@ func (m *Model) stepSearch(step int) {
 }
 
 func (m *Model) jumpToMatch() {
+	m.noteTarget = nil
 	m.render()
 	if m.search.row >= 0 {
 		m.focus = focusDiff
@@ -180,9 +181,7 @@ func (m *Model) jumpToMatch() {
 
 func (m *Model) revealMatch() {
 	s := &m.search
-	if y := m.vp.YOffset(); s.row < y || s.row >= y+m.vp.Height() {
-		m.vp.SetYOffset(max(m.starts[s.current().file], s.row-m.vp.Height()/2))
-	}
+	m.revealRow(s.current().file, s.row)
 	if !m.isSplit() {
 		offset := 0
 		if s.col >= m.vp.Width()-1 {

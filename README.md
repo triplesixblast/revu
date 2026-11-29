@@ -39,6 +39,10 @@ Press `c` in the current hunk, select a line with the arrow keys, and press
 Lines with notes have a `*` in the picker. To edit a note, select its line again.
 Clear its text and save to remove it. Notes last until you exit `revu`.
 
+Press `Shift+C` to list notes. Select one with the arrow keys and press `Enter`
+to jump to its line, marked with `>`. Press `c` to edit the selected note or
+`Esc` to clear the marker.
+
 Press `Shift+Y` to copy all notes as Markdown. Notes are grouped by hunk with
 their old and new line numbers and the relevant diff, ready to paste into an
 agent's chat.

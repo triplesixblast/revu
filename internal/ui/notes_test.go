@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestLineNotesDistinguishDiffSides(t *testing.T) {
@@ -60,5 +61,57 @@ func TestLineNotesDistinguishDiffSides(t *testing.T) {
 	send(enter)
 	if _, exists := m.notes[noteLine{oldNum: 1}]; exists || len(m.notes) != 1 {
 		t.Fatalf("clearing one note should leave the other intact: %#v", m.notes)
+	}
+}
+
+func TestNoteListJumpsToExactLine(t *testing.T) {
+	files := parse(t, fakeDiff("a.txt")+`diff --git a/b.txt b/b.txt
+--- a/b.txt
++++ b/b.txt
+@@ -10,3 +10,3 @@
+ preceding context
+-original value
++replacement value
+ trailing context
+`)
+	m := sized(New(files, "test", nil), 88, 5)
+	target := noteLine{hunkRef: hunkRef{file: 1}, newNum: 11}
+	m.notes = map[noteLine]string{
+		target:                 "Check the replacement",
+		{oldNum: 2, newNum: 2}: "Keep the first file",
+	}
+	m = press(m, "]", "v", "g", "C")
+	if !m.viewed[1] || m.topFile() != 0 {
+		t.Fatal("expected the noted file to be collapsed and outside the viewport")
+	}
+	list := ansi.Strip(m.View().Content)
+	first := strings.Index(list, "a.txt · Old line 2 / new line 2 · Keep the first file")
+	second := strings.Index(list, "b.txt · New line 11 · Check the replacement")
+	if first < 0 || second <= first {
+		t.Fatalf("notes are missing or out of diff order:\n%s", list)
+	}
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+	next, _ := press(m, "j").Update(enter)
+	m = next.(Model)
+	if m.noteTarget == nil || *m.noteTarget != target || len(m.noteList) != 0 ||
+		!strings.Contains(ansi.Strip(m.vp.View()), ">+ replacement value") {
+		t.Fatalf("did not reveal and mark the added line:\n%s", m.View().Content)
+	}
+	m = press(m, "s")
+	view := ansi.Strip(m.vp.View())
+	if !m.isSplit() || !strings.Contains(view, ">+ replacement value") || strings.Contains(view, ">- original value") {
+		t.Fatalf("split view did not mark the correct side:\n%s", view)
+	}
+	next, _ = press(m, "c").Update(enter)
+	m = next.(Model)
+	if got := m.noteEditor.input.Value(); got != "Check the replacement" {
+		t.Fatalf("c did not preselect the jumped-to line: %q", got)
+	}
+	for range 2 {
+		next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		m = next.(Model)
+	}
+	if m.noteTarget != nil || !m.viewed[1] || strings.Contains(ansi.Strip(m.vp.View()), "replacement value") {
+		t.Fatalf("clearing the marker should restore the collapsed file:\n%s", m.View().Content)
 	}
 }

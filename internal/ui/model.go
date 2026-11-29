@@ -81,6 +81,10 @@ type Model struct {
 	search     searchState
 	noteEditor noteEditor
 	notes      map[noteLine]string
+	noteList   []noteLine
+	noteCursor int
+	noteTarget *noteLine
+	noteRow    int
 }
 
 func New(files []*diff.File, title string, store *viewed.Store) Model {
@@ -137,6 +141,7 @@ func (m *Model) render() {
 	a, ok := m.anchor()
 	y := m.vp.YOffset()
 	matchVisible := m.search.row >= y && m.search.row < y+m.vp.Height()
+	noteVisible := m.noteTarget != nil && m.noteRow >= y && m.noteRow < y+m.vp.Height()
 	split := m.isSplit()
 	r := renderDiff(renderInput{
 		files:  m.files,
@@ -147,9 +152,11 @@ func (m *Model) render() {
 		split:  split,
 		th:     newTheme(m.dark),
 		match:  m.search.current(),
+		note:   m.noteTarget,
 	})
 	m.starts, m.hunks, m.hunkRefs = r.files, r.hunks, r.refs
 	m.search.row, m.search.col = r.matchRow, r.matchColumn
+	m.noteRow = r.noteRow
 	m.vp.SetContentLines(r.lines)
 	if split {
 		m.vp.SetXOffset(0)
@@ -157,7 +164,9 @@ func (m *Model) render() {
 	if ok {
 		m.restore(a, len(r.lines))
 	}
-	if matchVisible && m.search.row >= 0 {
+	if noteVisible && m.noteRow >= 0 {
+		m.revealRow(m.noteTarget.file, m.noteRow)
+	} else if matchVisible && m.search.row >= 0 {
 		m.revealMatch()
 	}
 }
@@ -256,12 +265,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.MouseClickMsg:
-		if m.search.mode == searchClosed && !m.noteEditor.active() {
+		if m.search.mode == searchClosed && !m.noteEditor.active() && len(m.noteList) == 0 {
 			m.click(msg.Mouse())
 		}
 		return m, nil
 	case tea.KeyPressMsg:
 		m.flash = ""
+		if len(m.noteList) > 0 {
+			cmd := m.noteListKey(msg.String())
+			return m, cmd
+		}
 		if m.noteEditor.active() {
 			cmd := m.noteKey(msg)
 			return m, cmd
@@ -284,6 +297,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stepSearch(-1)
 			return m, nil
 		case "esc":
+			if m.noteTarget != nil {
+				m.noteTarget = nil
+				m.render()
+				return m, nil
+			}
 			if m.search.query != "" {
 				m.clearSearch()
 				return m, nil
@@ -330,6 +348,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "c":
 			m.openNoteEditor()
 			return m, nil
+		case "C":
+			m.openNoteList()
+			return m, nil
 		case "e":
 			if m.context == nil {
 				m.flash = "context is unavailable for this diff"
@@ -359,6 +380,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.syncCursor()
 			return m, nil
 		}
+	}
+	if len(m.noteList) > 0 {
+		return m, nil
 	}
 	if m.noteEditor.active() {
 		if m.noteEditor.editing {
@@ -435,6 +459,7 @@ func (m *Model) toggleViewed() {
 	if len(m.files) == 0 {
 		return
 	}
+	m.noteTarget = nil
 	file := m.tree[m.cursor].file
 	m.viewed[file] = !m.viewed[file]
 	if err := m.store.Set(m.keys[file], m.viewed[file]); err != nil {
@@ -500,6 +525,12 @@ func (m Model) hunkAt(row int) int {
 		return -1
 	}
 	return i
+}
+
+func (m *Model) revealRow(file, row int) {
+	if y := m.vp.YOffset(); row < y || row >= y+m.vp.Height() {
+		m.vp.SetYOffset(max(m.starts[file], row-m.vp.Height()/2))
+	}
 }
 
 func (m *Model) jumpHunk(dir int) {
@@ -580,7 +611,9 @@ func (m *Model) resize(width, height int) {
 
 func (m Model) View() tea.View {
 	var body string
-	if m.noteEditor.active() {
+	if len(m.noteList) > 0 {
+		body = m.noteListView()
+	} else if m.noteEditor.active() {
 		body = m.noteEditorView()
 	} else if m.search.mode == searchFiles {
 		body = m.fileSearchView()
@@ -597,13 +630,17 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) statusBar() string {
+	if n := len(m.noteList); n > 0 {
+		status := fmt.Sprintf(" %d/%d · ↑/↓ select · Enter jump · Esc close ", m.noteCursor+1, n)
+		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
+	}
 	if m.noteEditor.active() {
 		return statusStyle.Render(ansi.Truncate(m.noteEditor.status(), m.width, "…"))
 	}
 	if status := m.search.status(); status != "" && m.flash == "" {
 		return statusStyle.Render(ansi.Truncate(status, m.width, "…"))
 	}
-	hint := "/ search · c note · y hunk · Y notes · Ctrl+P files · q quit"
+	hint := "/ search · c note · C list · y hunk · Y copy notes · Ctrl+P files · q quit"
 	seen := 0
 	for _, v := range m.viewed {
 		if v {
